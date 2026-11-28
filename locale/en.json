@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Ops kit",
+    "description": "Server operations from chat: SSH host inventory, health checks, systemd services and Docker, with confirm guards on state-changing actions.",
+    "detail": "docs/DETAIL.md"
+  }
+}
