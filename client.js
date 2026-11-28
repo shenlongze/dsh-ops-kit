@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
     const zh = (typeof navigator !== 'undefined' && String(navigator.language || '').toLowerCase().startsWith('zh'))
     const T = zh ? {
       title: '运维', sub: '看状态、看图表、看配置、管应用 —— 不用敲命令。',
-      tabs: ['概览', '监控', '配置', '应用', '设置'],
+      tabs: ['概览', '监控', '配置', '应用', '排查', '日志', '文件', '终端', '助手', '设置'],
       refresh: '刷新', add: '添加服务器', save: '保存', cancel: '取消',
       name: '名称', host: '地址', user: '用户', key: '私钥（可空）', password: '密码（可空）',
       normal: '正常', warn: '注意', down: '连不上', unknown: '还没数据',
@@ -41,11 +41,69 @@ window.__ModuleLoader__.load({
       saveFile: '保存到服务器', saved2: '已保存，原文件已备份', close2: '关闭', raw: '原始信息',
       purpose: '用途', noConfig: '这个应用没有可编辑的配置文件', editHint: '修改会先备份原文件，再写入。',
       diskFull: '磁盘快满', suggestClean: '建议清理日志', reading: '读取中…', loadingFile: '正在读取配置文件…', savingFile: '正在保存…',
+      diskScan: '磁盘分析', path: '路径', scan: '分析', up: '上一级',
+      test: '测试连接', testing: '测试中…', installKey: '安装公钥', installing: '安装中…',
+      connected: '已连接', disconnected: '连不上', latency: '延迟', failures: '连续失败',
+      console: '命令控制台', runCmd: '执行', cmdPh: '输入命令，例如 df -h 或 systemctl status nginx',
+      terminal: '终端', openTerm: '打开终端', closeTerm: '断开', termHint: '步骤：① 点「打开终端」 ② 点一下黑框 ③ 敲命令，回车执行。支持 Tab 补全、Ctrl+C、方向键。', termNeedPwd: '这个主机没有保存密码，终端需要密码登录；请到设置里编辑主机并填入密码。',
+      connecting: '正在连接…', clickConnect: '点这里连接', quickCmds: '常用命令', tip: '连上后黑框里会出现服务器提示符，像用 FinalShell 一样敲命令。',
+      aiBar: '用一句话说你想做什么', aiPh: '例如：看看磁盘还剩多少 / 重启 nginx / 查最近 50 行错误日志',
+      aiMode: 'AI 模式', aiModeHint: '输入意图后回车：命令会填进终端但不会自动执行；Esc 取消',
+      assistant: '助手', askPh: '直接问，例如：mysql 运行了吗？磁盘还剩多少？谁在占 CPU？',
+      copy: '复制', copied: '已复制', you: '你', aiName: 'AI 运维助手',
+      send: '发送', thinking: '正在查…', askedCmds: '它执行过的命令', noCmds: '没有执行命令，直接回答',
+      needConfirm: '这一步会改动服务器，需要你确认后执行', runIt: '执行这条命令', answerOnly: '只回答，不改动',
+      aiFilled: '已填入命令，确认后按回车执行', quickEdit: '自定义常用命令（一行一条）', quickSave: '保存命令列表',
+      quickHint: '在终端里输入 ? 开头即可用 AI 生成命令',
+      aiSettings: 'AI 模型', aiOn: '启用 AI（助手 / 诊断 / 生成命令）',
+      channels: '告警外发', channelAdd: '添加通道', channelTest: '发送测试', channelRemove: '删除',
+      channelEmpty: '还没有配置通知通道。配上之后，监控失败、证书到期、磁盘告急会主动发给你。',
+      channelName: '名称', channelUrl: 'Webhook 地址', channelEvents: '推送级别',
+      channelHint: '飞书/钉钉/企业微信：群机器人 Webhook；自定义：任意接收 JSON 的地址。地址保存在本机 channels.json（0600）。',
+      channelLevels: ['严重', '警告', '提示'], channelSent: '已发送，请查看群消息', aiFollow: '跟随 DSH 默认模型',
+      aiPrivacy: '选择本机 Ollama 模型时，服务器信息不会离开这台电脑；选云端模型会把服务器摘要发给对应服务商。',
+      aiCurrent: '当前使用', aiSave: '保存 AI 设置',
+      health: '健康分', healthNow: '重新体检', scoreGood: '状态良好', scoreWarn: '需要留意', scoreBad: '有风险',
+      noIssues: '没有发现问题', fixFirst: '先做这件事', todos: '待办',
+      certs: '证书', certDays: '天后过期', certRenew: '续期（预演）', certRenewReal: '正式续期', certNone: '没有发现证书',
+      backups: '备份', backupNow: '立即备份', backupType: '备份内容', backupDb: '数据库', backupDirKind: '目录',
+      backupKeep: '保留份数', backupList: '已有备份', backupRestore: '恢复', backupRemove: '删除',
+      backupEmpty: '还没有备份。建议先备份数据库或网站目录。', backupSize: '大小', backupAt: '时间',
+      restoreWarn: '恢复会覆盖当前数据，确认继续？',
+      cron: '计划任务', cronAdd: '添加任务', cronEmpty: '服务器上还没有定时任务', cronRemove: '删除',
+      cronEvery: '频率', cronDaily: '每天', cronHourly: '每小时', cronWeekly: '每周', cronAt: '时间', cronCmd: '要执行的命令',
+      deploy: '一键发布', deployNew: '新建发布', deployRun: '发布', deployRemove: '删除', deployEmpty: '还没有发布任务',
+      deployDir: '项目目录', deployRepo: 'Git 仓库（可空）', deployBranch: '分支', deployBuild: '构建命令',
+      deployRestart: '重启命令', deployHealth: '健康检查地址', deploySave: '保存', deployRolledBack: '已回滚',
+      fileHistory: '历史版本', fileDiff: '差异', fileRestore: '回滚到此版本', fileNoHistory: '这个文件还没有历史版本',
+      pathPh: '文件路径，例如 /etc/nginx/nginx.conf',
+      monitors: '服务监控', addMonitor: '添加监控', monType: '类型', monTarget: '目标', monLabel: '名称（可空）',
+      monInterval: '间隔（分钟）', monAdd: '添加并检查', monCheck: '检查', monRemove: '删除', monEmpty: '还没有监控项，可以加一个心跳检查',
+      monHttpHint: 'http：填 URL，如 https://example.com；port：填 host:port；process：填进程关键字；service：填 systemd 单元名',
+      monLast: '最近', monNever: '未检查', monEdit: '编辑', monSave: '保存修改', monCancel: '取消',
+      monPreset: '一键模板', monScript: '脚本（退出码 0 = 正常）', monLanguage: '语言',
+      monScriptHint: '脚本在服务器上用对应解释器执行，退出码 0 视为正常；python 需要 python3，js 需要 node。',
+      monTypes: [['http', '网站能不能打开'], ['port', '端口通不通'], ['process', '程序还在不在'], ['service', '系统服务在不在'], ['script', '自己写检查脚本']],
+      monTypeHint: {
+        http: '填网址，例如 https://example.com 或 http://127.0.0.1:8080/health',
+        port: '填 地址:端口，例如 127.0.0.1:3306（数据库）、127.0.0.1:6379（缓存）',
+        process: '填进程关键字，例如 mysqld 或 java',
+        service: '填系统服务名，例如 nginx.service、mysqld.service',
+        script: '用 shell / python / js 写一段检查，退出码 0 表示正常',
+      },
+      monPresets: [['网站首页', { type: 'http', target: 'https://', label: '网站首页' }], ['MySQL 端口', { type: 'port', target: '127.0.0.1:3306', label: 'MySQL' }], ['Redis 端口', { type: 'port', target: '127.0.0.1:6379', label: 'Redis' }], ['SSH 端口', { type: 'port', target: '127.0.0.1:22', label: 'SSH' }], ['nginx 服务', { type: 'service', target: 'nginx.service', label: 'nginx' }]],
+      gen: '生成命令', regenerating: '生成中…', exec: '执行到终端', discard: '不要', risk: '这条命令会改动系统，确认再执行',
+      aiNeedTerm: '先连上终端，生成的命令才会发到服务器', aiModel: '模型',
+      process: '进程', byCpu: '按 CPU', byMem: '按内存', pid: 'PID', cpuUse: 'CPU', memUse: '内存', cmd: '命令',
+      end: '结束', ending: '结束中…', confirmKill: '结束这个进程？',
+      logs: '日志', logSource: '来源（nginx.service 或 file:/var/log/x.log）', lines: '行数', load: '读取', auto: '自动刷新（5s）',
+      ssl: '证书', domain: '域名', checkSsl: '检查证书', daysLeft: '剩余天数', expireAt: '到期', noExpire: '没读到证书',
+      files: '文件', upload: '上传', newFolder: '新建文件夹', size: '大小', modified: '修改时间', open: '进入', download: '下载', del: '删除', folderName: '文件夹名', confirmDel: '删除这个路径？',
       ask: '问一下', diagnose: '智能诊断', diagnosing: '诊断中…', askPh: '例如：网站为什么打不开？',
       askPreset: ['网站为什么打不开？', '磁盘为什么满了？', '最近是不是有点慢？'], findings: '看到的情况', next: '建议动作', timeoutSec: '默认超时（秒）', scanSec: '扫描超时（秒）', actionSec: '操作超时（秒）'
     } : {
       title: 'Ops', sub: 'Status, charts, configuration and apps — no commands.',
-      tabs: ['Overview', 'Monitor', 'Config', 'Apps', 'Settings'],
+      tabs: ['Overview', 'Monitor', 'Config', 'Apps', 'Triage', 'Logs', 'Files', 'Terminal', 'Assistant', 'Settings'],
       refresh: 'Refresh', add: 'Add server', save: 'Save', cancel: 'Cancel',
       name: 'Name', host: 'Address', user: 'User', key: 'Key (optional)', password: 'Password (optional)',
       normal: 'Healthy', warn: 'Attention', down: 'Unreachable', unknown: 'No data',
@@ -64,6 +122,64 @@ window.__ModuleLoader__.load({
       saveFile: 'Save to server', saved2: 'Saved; the original was backed up', close2: 'Close', raw: 'Raw',
       purpose: 'Purpose', noConfig: 'No editable config file for this app', editHint: 'Saving backs up the original first.',
       diskFull: 'Disk almost full', suggestClean: 'Clean logs', reading: 'Reading…', loadingFile: 'Reading the config file…', savingFile: 'Saving…',
+      diskScan: 'Disk usage', path: 'Path', scan: 'Scan', up: 'Up',
+      test: 'Test', testing: 'Testing…', installKey: 'Install key', installing: 'Installing…',
+      connected: 'Connected', disconnected: 'Unreachable', latency: 'latency', failures: 'failures',
+      console: 'Command console', runCmd: 'Run', cmdPh: 'Type a command, e.g. df -h',
+      terminal: 'Terminal', openTerm: 'Open terminal', closeTerm: 'Disconnect', termHint: 'Steps: 1) Open terminal 2) click the dark box 3) type a command and press Enter. Tab, Ctrl+C and arrows work.', termNeedPwd: 'This host has no stored password; the terminal needs password auth. Edit the host and add one.',
+      connecting: 'Connecting…', clickConnect: 'Click to connect', quickCmds: 'Quick commands', tip: 'Once connected the prompt appears; type commands like in a normal SSH client.',
+      aiBar: 'Describe what you want to do', aiPh: 'e.g. how much disk is left / restart nginx / last 50 error lines',
+      aiMode: 'AI mode', aiModeHint: 'Type the intent and press Enter: the command is filled but not run; Esc cancels',
+      assistant: 'Assistant', askPh: 'Just ask, e.g. is mysql running? how much disk is left?',
+      copy: 'Copy', copied: 'Copied', you: 'You', aiName: 'Ops assistant',
+      send: 'Send', thinking: 'Looking…', askedCmds: 'Commands it ran', noCmds: 'Answered without running commands',
+      needConfirm: 'This step changes the server; confirm to run it', runIt: 'Run this command', answerOnly: 'Answer only',
+      aiFilled: 'Command filled in; press Enter to run', quickEdit: 'Custom quick commands (one per line)', quickSave: 'Save quick commands',
+      quickHint: 'Type ? in the terminal to generate a command with AI',
+      aiSettings: 'AI model', aiOn: 'Enable AI (assistant / diagnosis / command generation)',
+      channels: 'Alert delivery', channelAdd: 'Add channel', channelTest: 'Send test', channelRemove: 'Remove',
+      channelEmpty: 'No delivery channels yet. Once configured, monitor failures, expiring certificates and disk pressure reach you.',
+      channelName: 'Name', channelUrl: 'Webhook URL', channelEvents: 'Levels',
+      channelHint: 'Feishu / DingTalk / WeCom group bots, or any endpoint that accepts JSON. Stored locally in channels.json (0600).',
+      channelLevels: ['critical', 'warning', 'info'], channelSent: 'Sent — check the chat', aiFollow: 'Follow the DSH default model',
+      aiPrivacy: 'A local Ollama model keeps server data on this machine; a cloud model sends a server summary to that provider.',
+      aiCurrent: 'Currently using', aiSave: 'Save AI settings',
+      health: 'Health', healthNow: 'Re-check', scoreGood: 'Healthy', scoreWarn: 'Needs attention', scoreBad: 'At risk',
+      noIssues: 'No issues found', fixFirst: 'Do this first', todos: 'To do',
+      certs: 'Certificates', certDays: 'days left', certRenew: 'Renew (dry run)', certRenewReal: 'Renew now', certNone: 'No certificates found',
+      backups: 'Backups', backupNow: 'Back up now', backupType: 'What', backupDb: 'Database', backupDirKind: 'Directory',
+      backupKeep: 'Keep', backupList: 'Backups', backupRestore: 'Restore', backupRemove: 'Delete',
+      backupEmpty: 'No backups yet. Start with the database or the site directory.', backupSize: 'size', backupAt: 'time',
+      restoreWarn: 'Restoring overwrites current data. Continue?',
+      cron: 'Scheduled tasks', cronAdd: 'Add task', cronEmpty: 'No crontab entries yet', cronRemove: 'Delete',
+      cronEvery: 'Frequency', cronDaily: 'Daily', cronHourly: 'Hourly', cronWeekly: 'Weekly', cronAt: 'Time', cronCmd: 'Command',
+      deploy: 'Deploy', deployNew: 'New job', deployRun: 'Deploy', deployRemove: 'Delete', deployEmpty: 'No deploy jobs yet',
+      deployDir: 'Project dir', deployRepo: 'Git remote (optional)', deployBranch: 'Branch', deployBuild: 'Build command',
+      deployRestart: 'Restart command', deployHealth: 'Health URL', deploySave: 'Save', deployRolledBack: 'rolled back',
+      fileHistory: 'History', fileDiff: 'Diff', fileRestore: 'Restore this version', fileNoHistory: 'No history for this file yet',
+      pathPh: 'File path, e.g. /etc/nginx/nginx.conf',
+      monitors: 'Service monitors', addMonitor: 'Add monitor', monType: 'Type', monTarget: 'Target', monLabel: 'Label (optional)',
+      monInterval: 'Interval (min)', monAdd: 'Add and check', monCheck: 'Check', monRemove: 'Remove', monEmpty: 'No monitors yet — add a heartbeat check',
+      monHttpHint: 'http: URL like https://example.com; port: host:port; process: pattern; service: systemd unit',
+      monLast: 'last', monNever: 'never', monEdit: 'Edit', monSave: 'Save', monCancel: 'Cancel',
+      monPreset: 'Presets', monScript: 'Script (exit 0 = healthy)', monLanguage: 'Language',
+      monScriptHint: 'Runs on the host with the chosen interpreter; exit code 0 means healthy. python needs python3, js needs node.',
+      monTypes: [['http', 'Website reachable'], ['port', 'Port open'], ['process', 'Process alive'], ['service', 'System service active'], ['script', 'Custom script']],
+      monTypeHint: {
+        http: 'URL, e.g. https://example.com',
+        port: 'host:port, e.g. 127.0.0.1:3306',
+        process: 'process keyword, e.g. mysqld',
+        service: 'unit name, e.g. nginx.service',
+        script: 'shell / python / js; exit 0 means healthy',
+      },
+      monPresets: [['Homepage', { type: 'http', target: 'https://', label: 'Homepage' }], ['MySQL port', { type: 'port', target: '127.0.0.1:3306', label: 'MySQL' }], ['Redis port', { type: 'port', target: '127.0.0.1:6379', label: 'Redis' }], ['SSH port', { type: 'port', target: '127.0.0.1:22', label: 'SSH' }], ['nginx unit', { type: 'service', target: 'nginx.service', label: 'nginx' }]],
+      gen: 'Generate command', regenerating: 'Generating…', exec: 'Run in terminal', discard: 'Discard', risk: 'This command changes the system; confirm before running',
+      aiNeedTerm: 'Connect the terminal first so the command can be sent', aiModel: 'model',
+      process: 'Processes', byCpu: 'By CPU', byMem: 'By memory', pid: 'PID', cpuUse: 'CPU', memUse: 'MEM', cmd: 'Command',
+      end: 'End', ending: 'Ending…', confirmKill: 'Kill this process?',
+      logs: 'Logs', logSource: 'Source (nginx.service or file:/var/log/x.log)', lines: 'Lines', load: 'Load', auto: 'Auto refresh (5s)',
+      ssl: 'Certificate', domain: 'Domain', checkSsl: 'Check certificate', daysLeft: 'days left', expireAt: 'expires', noExpire: 'no certificate read',
+      files: 'Files', upload: 'Upload', newFolder: 'New folder', size: 'Size', modified: 'Modified', open: 'Open', download: 'Download', del: 'Delete', folderName: 'Folder name', confirmDel: 'Delete this path?',
       ask: 'Ask', diagnose: 'Diagnose', diagnosing: 'Diagnosing…', askPh: 'e.g. why is the site down?',
       askPreset: ['Why is the site down?', 'Why is the disk full?', 'Is it slow lately?'], findings: 'What I see', next: 'Suggested actions', timeoutSec: 'Default timeout (s)', scanSec: 'Scan timeout (s)', actionSec: 'Action timeout (s)'
     }
@@ -120,6 +236,17 @@ window.__ModuleLoader__.load({
 .ops-grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 @media(max-width:1000px){.ops-grid2{grid-template-columns:1fr}}
 .ops-list{max-height:320px;overflow:auto}
+.ops-chat{display:flex;flex-direction:column;gap:10px;height:56vh;overflow:auto;padding:14px;border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;background:var(--dsw-alias-bg,#15181c)}
+.ops-msg{display:flex;flex-direction:column;gap:4px;max-width:82%}
+.ops-msg.user{align-self:flex-end;align-items:flex-end}
+.ops-msg.ai{align-self:flex-start;align-items:flex-start}
+.ops-bubble{padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.ops-msg.user .ops-bubble{background:var(--dsw-alias-accent,#4c8dff);color:#fff}
+.ops-msg.ai .ops-bubble{background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45)}
+.ops-meta{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
+.ops-copy{border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
+.ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
+.ops-composer{display:flex;gap:8px;align-items:flex-end;padding:10px 14px;border-top:1px solid var(--dsw-alias-border,#3a3f45)}
 `
 
     /**
@@ -161,33 +288,6 @@ window.__ModuleLoader__.load({
         h('circle', { cx: 6.5, cy: 17, r: 0.9, fill: 'currentColor' }))
     }
 
-    function Chart({ rows, field, title }) {
-      const points = rows.map(r => r[field]).filter(v => typeof v === 'number')
-      const W = 520, H = 110, P = 6
-      if (points.length === 0) {
-        return h('div', { className: 'ops-chart-wrap' },
-          h('div', { className: 'ops-chart-h' }, h('span', null, title), h('span', null, '—')),
-          h('p', { className: 'ops-empty' }, T.noData))
-      }
-      const min = 0
-      const max = 100
-      const step = points.length > 1 ? (W - P * 2) / (points.length - 1) : 0
-      const xy = points.map((v, i) => {
-        const x = P + i * step
-        const y = P + (H - P * 2) * (1 - (v - min) / (max - min))
-        return `${x.toFixed(1)},${y.toFixed(1)}`
-      })
-      const current = points[points.length - 1]
-      const color = current >= 90 ? 'var(--dsw-alias-danger,#ff6b6b)' : current >= 75 ? 'var(--dsw-alias-warning,#e5b650)' : 'var(--dsw-alias-accent,#4c8dff)'
-      return h('div', { className: 'ops-chart-wrap' },
-        h('div', { className: 'ops-chart-h' }, h('span', null, title), h('span', null, pct(current))),
-        h('svg', { className: 'ops-chart', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' },
-          h('line', { x1: P, y1: H - P, x2: W - P, y2: H - P, stroke: 'var(--dsw-alias-border,#3a3f45)', strokeWidth: 1 }),
-          h('line', { x1: P, y1: P, x2: W - P, y2: P, stroke: 'var(--dsw-alias-border,#3a3f45)', strokeWidth: 1, strokeDasharray: '3 4' }),
-          h('polyline', { points: xy.join(' '), fill: 'none', stroke: color, strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round' })))
-    }
-
-
     const PORT_PURPOSE = {
       22: '远程管理', 80: '网站', 443: '网站（加密）', 3306: '数据库 MySQL', 33060: '数据库 MySQL',
       6379: '缓存 Redis', 8888: '宝塔面板', 8080: 'Java 服务', 25: '邮件', 111: '系统服务',
@@ -207,6 +307,63 @@ window.__ModuleLoader__.load({
     const purposeOf = (row) => PORT_PURPOSE[row.port] || (row.process ? row.process : '未知')
     const serviceLabel = (name) => SERVICE_NAME[name] || String(name).replace(/\.service$/, '')
 
+    /** Strip ANSI escapes so a PTY stream reads as plain text in a <pre>. */
+    function stripAnsi(text) {
+      return String(text ?? '')
+        .replace(/\x1b\][^\x07]*\x07/g, '')
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+        .replace(/\x1b[()][A-Za-z0-9]/g, '')
+        .replace(/\r(?!\n)/g, '')
+    }
+
+    function Chart({ rows, series, title, unit = '%', max = 100 }) {
+      const W = 520, H = 110, P = 6
+      const drawn = (series || []).map(item => ({
+        ...item,
+        points: rows.map(row => row[item.field]).filter(v => typeof v === 'number'),
+      })).filter(item => item.points.length > 0)
+
+      if (drawn.length === 0) {
+        return h('div', { className: 'ops-chart-wrap' },
+          h('div', { className: 'ops-chart-h' }, h('span', null, title), h('span', null, '—')),
+          h('p', { className: 'ops-empty' }, T.noData))
+      }
+
+      const peak = Math.max(max || 0, ...drawn.flatMap(item => item.points))
+      const top = peak > 0 ? peak : 1
+      const poly = (points) => {
+        const step = points.length > 1 ? (W - P * 2) / (points.length - 1) : 0
+        return points.map((value, index) => {
+          const x = P + index * step
+          const y = P + (H - P * 2) * (1 - Math.min(1, value / top))
+          return `${x.toFixed(1)},${y.toFixed(1)}`
+        }).join(' ')
+      }
+      const legend = drawn.map(item => {
+        const last = item.points[item.points.length - 1]
+        return `${item.label || item.field} ${last.toFixed(1)}${unit}`
+      }).join(' · ')
+
+      return h('div', { className: 'ops-chart-wrap' },
+        h('div', { className: 'ops-chart-h' }, h('span', null, title), h('span', null, legend)),
+        h('svg', { className: 'ops-chart', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' },
+          h('line', { x1: P, y1: H - P, x2: W - P, y2: H - P, stroke: 'var(--dsw-alias-border,#3a3f45)', strokeWidth: 1 }),
+          h('line', { x1: P, y1: P, x2: W - P, y2: P, stroke: 'var(--dsw-alias-border,#3a3f45)', strokeWidth: 1, strokeDasharray: '3 4' }),
+          ...drawn.map(item => h('polyline', { key: item.field, points: poly(item.points), fill: 'none', stroke: item.color, strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round' }))))
+    }
+
+    /** Byte-rate per second between consecutive samples, in KB/s. */
+    function rates(rows, field) {
+      return rows.map((row, index) => {
+        if (index === 0) return null
+        const prev = rows[index - 1]
+        if (typeof row[field] !== 'number' || typeof prev[field] !== 'number') return null
+        const dt = (row.ts - prev.ts) / 1000
+        if (!(dt > 0)) return null
+        return Math.max(0, Math.round(((row[field] - prev[field]) / dt / 1024) * 10) / 10)
+      }).map((value, index) => ({ ts: rows[index].ts, value })).map(item => item.value)
+    }
+
     function Spark({ rows, field }) {
       const pts = rows.map(r => r[field]).filter(v => typeof v === 'number')
       if (pts.length < 2) return h('span', { className: 'ops-dim' }, '—')
@@ -221,6 +378,8 @@ window.__ModuleLoader__.load({
 
     function Panel() {
       const [tab, setTab] = React.useState(0)
+      const [detailHost, setDetailHost] = React.useState(null)
+      const [detailTab, setDetailTab] = React.useState('summary')
       const [hosts, setHosts] = React.useState([])
       const [config, setConfig] = React.useState({ enabled: true, intervalMinutes: 10, diskWarnPercent: 90, metricsMinutes: 5 })
       const [overview, setOverview] = React.useState({})
@@ -237,14 +396,67 @@ window.__ModuleLoader__.load({
       const [editName, setEditName] = React.useState('')
       const [fileState, setFileState] = React.useState(null)
       const [diag, setDiag] = React.useState(null)
+      const [duPath, setDuPath] = React.useState('/')
+      const [duRows, setDuRows] = React.useState(null)
+      const [psSort, setPsSort] = React.useState('cpu')
+      const [psRows, setPsRows] = React.useState(null)
+      const [logSource, setLogSource] = React.useState('nginx.service')
+      const [logLines, setLogLines] = React.useState(200)
+      const [logText, setLogText] = React.useState('')
+      const [logAuto, setLogAuto] = React.useState(false)
+      const [sslDomain, setSslDomain] = React.useState('')
+      const [sslResult, setSslResult] = React.useState(null)
+      const [conns, setConns] = React.useState({})
+      const [consoleCmd, setConsoleCmd] = React.useState('')
+      const [consoleOut, setConsoleOut] = React.useState('')
+      const [consoleHistory, setConsoleHistory] = React.useState([])
+      const [term, setTerm] = React.useState(null)
+      const [aiIntent, setAiIntent] = React.useState('')
+      const [aiResult, setAiResult] = React.useState(null)
+      const [aiBusy, setAiBusy] = React.useState(false)
+      const [aiMode, setAiMode] = React.useState(false)
+      const [aiDraft, setAiDraft] = React.useState('')
+      const [quickText, setQuickText] = React.useState('')
+      const [askQuestion, setAskQuestion] = React.useState('')
+      const [askBusy, setAskBusy] = React.useState(false)
+      const [askLog, setAskLog] = React.useState([])
+      const [chatNotice, setChatNotice] = React.useState('')
+      const [aiModels, setAiModels] = React.useState({ providers: [], defaultSelection: null, aiEnabled: true, aiProvider: '', aiModel: '' })
+      const [monitors, setMonitors] = React.useState([])
+      const [monForm, setMonForm] = React.useState({ type: 'http', target: '', label: '', intervalMinutes: 5, language: 'shell', script: '' })
+      const [monEditId, setMonEditId] = React.useState('')
+      const [monBusy, setMonBusy] = React.useState('')
+      const [health, setHealth] = React.useState(null)
+      const [certs, setCerts] = React.useState([])
+      const [backups, setBackups] = React.useState([])
+      const [backupForm, setBackupForm] = React.useState({ type: 'mysql', database: '', path: '/etc/nginx', dir: '/home/backup', keep: 7 })
+      const [cronJobs, setCronJobs] = React.useState([])
+      const [cronForm, setCronForm] = React.useState({ frequency: 'daily', hour: '3', minute: '0', command: '' })
+      const [deployJobs, setDeployJobs] = React.useState([])
+      const [deployForm, setDeployForm] = React.useState({ name: '发布', dir: '', repo: '', branch: 'origin/main', build: '', restart: '', health: '' })
+      const [opBusy, setOpBusy] = React.useState('')
+      const [opOut, setOpOut] = React.useState('')
+      const [histPath, setHistPath] = React.useState('/etc/nginx/nginx.conf')
+      const [histList, setHistList] = React.useState([])
+      const [histDiff, setHistDiff] = React.useState(null)
+      const [channels, setChannels] = React.useState([])
+      const [channelForm, setChannelForm] = React.useState({ type: 'feishu', name: '飞书群', url: '', events: ['critical', 'warning'] })
+      const [chBusy, setChBusy] = React.useState('')
+      const [fsPath, setFsPath] = React.useState('/')
+      const [fsEntries, setFsEntries] = React.useState(null)
+      const [fsBusy, setFsBusy] = React.useState('')
       const [adding, setAdding] = React.useState(false)
 
       const loadBase = React.useCallback(async () => {
         try {
           const data = await api('hosts')
           setHosts(data.hosts || [])
+          try { const c = await api('conn'); setConns(c.connections || {}) } catch { /* optional */ }
           const conf = await api('config')
-          if (conf.config) setConfig(conf.config)
+          if (conf.config) {
+            setConfig(conf.config)
+            setQuickText((conf.config.quickCommands || []).join('\n'))
+          }
           setError('')
           return data.hosts || []
         } catch (e) { setError(String(e.message || e)); return [] }
@@ -275,9 +487,185 @@ window.__ModuleLoader__.load({
         } finally { setBusy('') }
       }
 
+      const loadDu = async (path) => {
+        const target = path ?? duPath
+        setBusy('du')
+        try {
+          const data = await api('du', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, path: target }) }, timeoutFor('action'))
+          setDuRows(data.rows || []); setDuPath(data.path || target); setError('')
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const loadPs = async (sort) => {
+        const key = sort ?? psSort
+        setBusy('ps')
+        try {
+          const data = await api(`ps?host=${encodeURIComponent(cHost || hosts[0]?.name)}&sort=${key}`, {}, timeoutFor('action'))
+          setPsRows(data.rows || []); setPsSort(key); setError('')
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const killPid = async (pid) => {
+        if (!window.confirm(`${T.confirmKill} PID ${pid}`)) return
+        setBusy('kill:' + pid)
+        try {
+          const data = await api('kill', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, pid, signal: 'TERM', confirm: true }) }, timeoutFor('action'))
+          setNotice(data.ok ? `PID ${pid} 已发送 TERM` : (data.stderr || 'failed'))
+          setTimeout(() => setNotice(''), 3000)
+          await loadPs()
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const loadLogs = async () => {
+        setBusy('logs')
+        try {
+          const data = await api(`tail?host=${encodeURIComponent(cHost || hosts[0]?.name)}&source=${encodeURIComponent(logSource)}&lines=${logLines}`, {}, timeoutFor('action'))
+          setLogText(data.lines || data.error || '')
+        } catch (e) { setLogText(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const checkSsl = async () => {
+        if (!sslDomain.trim()) { setError(T.domain); return }
+        setBusy('ssl')
+        try {
+          const data = await api('ssl', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, domain: sslDomain.trim() }) }, timeoutFor('action'))
+          setSslResult(data)
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const loadFiles = async (path) => {
+        const target = path ?? fsPath
+        setFsBusy('list')
+        try {
+          const data = await api(`files?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(target)}`, {}, timeoutFor('action'))
+          setFsEntries(data.entries || []); setFsPath(data.path || target); setError('')
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const downloadFile = async (path, name) => {
+        setFsBusy('dl:' + path)
+        try {
+          const data = await api(`download?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(path)}`, {}, 120_000)
+          const bytes = Uint8Array.from(atob(data.base64 || ''), ch => ch.charCodeAt(0))
+          const url = URL.createObjectURL(new Blob([bytes]))
+          const a = document.createElement('a')
+          a.href = url; a.download = name || 'download'; a.click()
+          setTimeout(() => URL.revokeObjectURL(url), 2000)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const uploadFile = async (file) => {
+        if (!file) return
+        setFsBusy('upload')
+        try {
+          const base64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+            reader.onerror = () => reject(new Error('read failed'))
+            reader.readAsDataURL(file)
+          })
+          const target = (fsPath === '/' ? '' : fsPath) + '/' + file.name
+          await api('upload', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, path: target, base64 }) }, 180_000)
+          await loadFiles(fsPath)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const fsDelete = async (path) => {
+        if (!window.confirm(`${T.confirmDel} ${path}`)) return
+        setFsBusy('del:' + path)
+        try {
+          await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'delete', path, confirm: true }) }, timeoutFor('action'))
+          await loadFiles(fsPath)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const fsMkdir = async () => {
+        const name = window.prompt(T.folderName)
+        if (!name) return
+        try {
+          await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'mkdir', path: (fsPath === '/' ? '' : fsPath) + '/' + name }) }, timeoutFor('action'))
+          await loadFiles(fsPath)
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const testHost = async (name) => {
+        setBusy('test:' + name)
+        try {
+          const data = await api('test', { method: 'POST', body: JSON.stringify({ host: name }) }, timeoutFor('action'))
+          setConns({ ...conns, [name]: { ok: data.ok, ms: data.ms, at: new Date().toISOString(), error: data.error } })
+          if (!data.ok) setError(`${name}: ${data.error || 'connection failed'}`)
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const installKeyOn = async (name) => {
+        setBusy('key:' + name)
+        try {
+          const data = await api('install-key', { method: 'POST', body: JSON.stringify({ host: name }) }, timeoutFor('action'))
+          setNotice(data.ok ? `公钥已安装（authorized_keys 共 ${data.keys ?? '?'} 条）` : (data.error || 'failed'))
+          setTimeout(() => setNotice(''), 4000)
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const runConsole = async () => {
+        const command = consoleCmd.trim()
+        if (!command) return
+        setBusy('console')
+        try {
+          const data = await api('exec', { method: 'POST', body: JSON.stringify({ command, hosts: [cHost || hosts[0]?.name] }) }, timeoutFor('action'))
+          const row = (data.results || [])[0]
+          setConsoleOut(row ? (row.ok ? row.stdout || '(no output)' : `exit ${row.code}\n${row.stderr || ''}`) : 'no result')
+          setConsoleHistory([command, ...consoleHistory.filter(item => item !== command)].slice(0, 20))
+        } catch (e) { setConsoleOut(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const openTerm = async () => {
+        if (busy === 'term' || term?.id) return
+        setBusy('term')
+        try {
+          const data = await api('term/open', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, cols: 120, rows: 30 }) }, 30_000)
+          setTerm({ id: data.id, output: '', offset: 0, closed: false })
+          setTimeout(() => { const el = document.getElementById('ops-term'); if (el) el.focus() }, 400)
+          setError('')
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
+      }
+
+      const closeTerm = async () => {
+        if (term?.id) { try { await api('term/close', { method: 'POST', body: JSON.stringify({ id: term.id }) }) } catch {} }
+        setTerm(null)
+      }
+
+      const sendKey = async (data) => {
+        if (!term?.id) return
+        try { await api('term/input', { method: 'POST', body: JSON.stringify({ id: term.id, data }) }, 15_000) } catch (e) { setError(String(e.message || e)) }
+      }
+
+      React.useEffect(() => {
+        if (!term?.id) return
+        let offset = 0
+        let alive = true
+        let closed = false
+        const timer = setInterval(async () => {
+          if (!alive || closed) return
+          try {
+            const data = await api(`term/poll?id=${encodeURIComponent(term.id)}&since=${offset}`, {}, 15_000)
+            if (!alive) return
+            if (data.error) { closed = true; setTerm(current => (current ? { ...current, closed: true } : null)); return }
+            if (typeof data.offset === 'number') offset = data.offset
+            if (data.data) {
+              setTerm(current => (current
+                ? { ...current, output: (current.output + data.data).slice(-60_000), closed: Boolean(data.closed) }
+                : null))
+            }
+            if (data.closed) closed = true
+          } catch { /* retry next tick */ }
+        }, 400)
+        return () => { alive = false; clearInterval(timer) }
+      }, [term?.id])
+
       // Overview: latest sample per host.
       React.useEffect(() => {
-        if (tab !== 0 || hosts.length === 0) return
+        if (hosts.length === 0) return
+        if (!detailHost && tab !== 0) return
         let alive = true
         void (async () => {
           const next = {}
@@ -291,11 +679,11 @@ window.__ModuleLoader__.load({
           if (alive) setOverview(next)
         })()
         return () => { alive = false }
-      }, [tab, hosts])
+      }, [tab, hosts, detailHost])
 
       // Monitor samples.
       React.useEffect(() => {
-        if (tab !== 1) return
+        if (!detailHost || detailTab !== 'monitor') return
         const host = mHost || hosts[0]?.name
         if (!host) return
         void (async () => {
@@ -304,7 +692,27 @@ window.__ModuleLoader__.load({
             setSamples(data.samples || [])
           } catch (e) { setError(String(e.message || e)) }
         })()
-      }, [tab, mHost, mHours, hosts])
+      }, [detailHost, detailTab, mHost, mHours, hosts])
+
+      React.useEffect(() => {
+        if (tab !== 2 || detailHost) return
+        void (async () => {
+          try { setAiModels(await api('ai-models', {}, 15_000)) } catch { /* optional */ }
+          void loadChannels()
+        })()
+      }, [tab, detailHost])
+
+      React.useEffect(() => {
+        if (!detailHost || detailTab !== 'files') return
+        void loadFiles(fsPath)
+      }, [detailHost, detailTab, cHost])
+
+      React.useEffect(() => {
+        if (!detailHost || detailTab !== 'logs' || !logAuto) return
+        void loadLogs()
+        const timer = setInterval(() => { void loadLogs() }, 5000)
+        return () => clearInterval(timer)
+      }, [detailHost, detailTab, logAuto, logSource, logLines, cHost])
 
       // Inventory (config + apps tabs).
       const loadInv = React.useCallback(async (host, refresh) => {
@@ -320,11 +728,11 @@ window.__ModuleLoader__.load({
       }, [])
 
       React.useEffect(() => {
-        if (tab !== 2 && tab !== 3) return
+        if (!detailHost || (detailTab !== 'config' && detailTab !== 'apps')) return
         const host = cHost || hosts[0]?.name
         if (!host) return
         void loadInv(host, false)
-      }, [tab, cHost, hosts, loadInv])
+      }, [detailHost, detailTab, cHost, hosts, loadInv])
 
       const doAction = async (kind, name, action, hostOverride) => {
         if (action !== 'logs' && !window.confirm(`${action} ${name}?`)) return
@@ -367,7 +775,14 @@ window.__ModuleLoader__.load({
 
       const saveConfig = async () => {
         try {
-          const data = await api('config', { method: 'POST', body: JSON.stringify(config) })
+          const payload = {
+            ...config,
+            quickCommands: quickText.split('\n').map(line => line.trim()).filter(Boolean),
+            aiEnabled: aiModels.aiEnabled !== false,
+            aiProvider: aiModels.aiProvider || '',
+            aiModel: aiModels.aiModel || '',
+          }
+          const data = await api('config', { method: 'POST', body: JSON.stringify(payload) })
           if (data.config) setConfig(data.config)
           setNotice(T.changed); setTimeout(() => setNotice(''), 2000)
         } catch (e) { setError(String(e.message || e)) }
@@ -453,21 +868,18 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ops-dim' }, T.mem), h(Spark, { rows: list, field: 'mem' }),
           h('span', { className: 'ops-dim' }, T.disk), h(Spark, { rows: list, field: 'disk' }))
 
+        const conn = conns[host.name]
         const meta = h('div', { className: 'ops-dim' },
           (host.user ? host.user + '@' : '') + host.host + ':' + (host.port || 22),
+          conn
+            ? ' · ' + (conn.ok ? `${T.connected} ${conn.ms}ms` : `${T.disconnected}（${T.failures} ${conn.failures ?? 1}）`)
+            : '',
           sample?.ts ? ' · ' + T.lastSample + ' ' + fmt(new Date(sample.ts).toISOString()) : '')
 
         const buttons = [
-          h('button', { key: 'm', className: 'ops-btn ops-btn-sm', onClick: () => { setTab(1); setMHost(host.name) } }, T.tabs[1]),
-          h('button', { key: 'c', className: 'ops-btn ops-btn-sm', onClick: () => { setTab(2); setCHost(host.name) } }, T.tabs[2]),
-          h('button', { key: 'a', className: 'ops-btn ops-btn-sm', onClick: () => { setTab(3); setCHost(host.name) } }, T.tabs[3]),
+          h('button', { key: 'open', className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => openHost(host.name) }, '进入详情'),
+          h('button', { key: 'ask', className: 'ops-btn ops-btn-sm', disabled: busy === 'diag', onClick: () => { void askAi(host.name, '') } }, busy === 'diag' ? T.diagnosing : T.ask),
         ]
-        buttons.push(h('button', {
-          key: 'ask',
-          className: 'ops-btn ops-btn-sm',
-          disabled: busy === 'diag',
-          onClick: () => { void askAi(host.name, '') },
-        }, busy === 'diag' ? T.diagnosing : T.ask))
         if ((sample?.disk ?? 0) >= 85) {
           buttons.push(h('button', {
             key: 'clean',
@@ -566,19 +978,50 @@ window.__ModuleLoader__.load({
             summaryStrip,
             h('div', { className: 'ops-cards' }, ...hosts.map(hostCard)))
 
+      const lastSample = samples[samples.length - 1] || null
+      const rx = rates(samples, 'rx')
+      const tx = rates(samples, 'tx')
+      const ioR = rates(samples, 'ioRead')
+      const ioW = rates(samples, 'ioWrite')
+      const enriched = samples.map((row, index) => ({
+        ...row,
+        rxRate: rx[index], txRate: tx[index], ioReadRate: ioR[index], ioWriteRate: ioW[index],
+      }))
+      const uptimeText = lastSample?.uptimeSec
+        ? `${Math.floor(lastSample.uptimeSec / 86400)} 天 ${Math.floor((lastSample.uptimeSec % 86400) / 3600)} 小时`
+        : '—'
+
+      const monitorSummary = h('div', { className: 'ops-cards' },
+        h('div', { className: 'ops-num' }, h('b', null, lastSample?.load1 !== null && lastSample?.load1 !== undefined ? String(lastSample.load1) : '—'), h('span', null, '负载（1 分钟）')),
+        h('div', { className: 'ops-num' }, h('b', null, [lastSample?.load5, lastSample?.load15].every(v => v === null || v === undefined) ? '—' : `${lastSample?.load5 ?? '—'} / ${lastSample?.load15 ?? '—'}`), h('span', null, '负载 5 / 15 分钟')),
+        h('div', { className: 'ops-num' }, h('b', null, lastSample?.procs !== null && lastSample?.procs !== undefined ? String(lastSample.procs) : '—'), h('span', null, '进程数')),
+        h('div', { className: 'ops-num' }, h('b', null, lastSample?.tcp !== null && lastSample?.tcp !== undefined ? String(lastSample.tcp) : '—'), h('span', null, 'TCP 连接')),
+        h('div', { className: 'ops-num' }, h('b', null, lastSample?.swap !== null && lastSample?.swap !== undefined ? lastSample.swap + '%' : '—'), h('span', null, 'Swap 使用')),
+        h('div', { className: 'ops-num' }, h('b', null, uptimeText), h('span', null, '已运行')))
+
       const monitorView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         h('div', { className: 'ops-chips' },
-          hostPicker(mHost, setMHost),
+          detailHost ? null : hostPicker(mHost, setMHost),
           h('span', { className: 'ops-chip' }, T.hours),
           [[1, T.h1], [6, T.h6], [24, T.h24], [72, T.d3]].map(([hours, label]) =>
             h('button', { key: hours, className: `ops-tab${mHours === hours ? ' on' : ''}`, onClick: () => setMHours(hours) }, label))),
+        monitorSummary,
         h('div', { className: 'ops-grid2' },
-          h(Chart, { rows: samples, field: 'cpu', title: `${T.cpu} (%)` }),
-          h(Chart, { rows: samples, field: 'mem', title: `${T.mem} (%)` }),
-          h(Chart, { rows: samples, field: 'disk', title: `${T.disk} (%)` }),
-          h('div', { className: 'ops-chart-wrap' },
-            h('div', { className: 'ops-chart-h' }, h('span', null, T.lastCheck), h('span', null, samples.length ? fmt(new Date(samples[samples.length - 1].ts).toISOString()) : '—')),
-            h('p', { className: 'ops-empty' }, `${samples.length} samples`))))
+          h(Chart, { rows: enriched, title: T.cpu + ' %', max: 100, series: [{ field: 'cpu', label: T.cpu, color: 'var(--dsw-alias-accent,#4c8dff)' }] }),
+          h(Chart, { rows: enriched, title: '内存 / Swap %', max: 100, series: [
+            { field: 'mem', label: T.mem, color: 'var(--dsw-alias-accent,#4c8dff)' },
+            { field: 'swap', label: 'Swap', color: 'var(--dsw-alias-warning,#e5b650)' },
+          ] }),
+          h(Chart, { rows: enriched, title: T.disk + ' %', max: 100, series: [{ field: 'disk', label: T.disk, color: 'var(--dsw-alias-accent,#4c8dff)' }] }),
+          h(Chart, { rows: enriched, title: '网络 KB/s', unit: ' KB/s', series: [
+            { field: 'rxRate', label: '入', color: 'var(--dsw-alias-success,#4ac97e)' },
+            { field: 'txRate', label: '出', color: 'var(--dsw-alias-warning,#e5b650)' },
+          ] }),
+          h(Chart, { rows: enriched, title: '磁盘读写 KB/s', unit: ' KB/s', series: [
+            { field: 'ioReadRate', label: '读', color: 'var(--dsw-alias-accent,#4c8dff)' },
+            { field: 'ioWriteRate', label: '写', color: 'var(--dsw-alias-danger,#ff6b6b)' },
+          ] }),
+          h(Chart, { rows: enriched, title: '进程数', unit: '', series: [{ field: 'procs', label: '进程', color: 'var(--dsw-alias-accent,#4c8dff)' }] })))
 
       const sectionList = (title, rows, render) => h('div', { className: 'ops-card' },
         h('div', { className: 'ops-card-h' }, h('span', null, title), h('span', { className: 'ops-chip' }, String(rows.length))),
@@ -587,7 +1030,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'ops-mono', title: String(row) }, render ? render(row) : String(row))))))
 
       const configView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-        h('div', { className: 'ops-chips' }, hostPicker(cHost, setCHost),
+        h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost)),
           h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === 'scan', onClick: () => { void loadInv(cHost || hosts[0]?.name, true) } }, busy === 'scan' ? T.rescanning : T.rescan)),
         inv ? h('div', { className: 'ops-grid2' },
           sectionList(T.ports, (inv.portsParsed && inv.portsParsed.length ? inv.portsParsed : inv.ports || []),
@@ -598,10 +1041,24 @@ window.__ModuleLoader__.load({
           sectionList(T.java, (inv.java || []).map(j => `进程 ${j.pid} · 已运行 ${j.uptime} · ${String(j.cmd).slice(0, 90)}`)),
           sectionList(T.cron, inv.crontab || []),
           sectionList(T.mounts, inv.mounts || [], row => String(row).replace(/\s+/g, ' ')))
-          : h('p', { className: 'ops-empty' }, busy ? T.loading : T.noData))
+          : h('p', { className: 'ops-empty' }, busy ? T.loading : T.noData),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.fileHistory),
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: opBusy === 'history', onClick: () => { void loadHistory() } }, opBusy === 'history' ? T.reading : T.fileHistory)),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('input', { className: 'ops-input', style: { flex: '1 1 320px' }, value: histPath, placeholder: T.pathPh, onChange: e => setHistPath(e.target.value) })),
+            histList.length === 0
+              ? h('p', { className: 'ops-empty' }, T.fileNoHistory)
+              : h('div', null, ...histList.map(backup => h('div', { key: backup, className: 'ops-row', style: { gridTemplateColumns: '1fr auto' } },
+                  h('span', { className: 'ops-mono', style: { fontSize: '12px' } }, backup.split('/').pop()),
+                  h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
+                    h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void showDiff(backup) } }, T.fileDiff),
+                    h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void restoreVersion(backup) } }, T.fileRestore))))),
+            histDiff ? h('pre', { className: 'ops-pre', style: { maxHeight: '240px', marginTop: '8px' } }, histDiff.diff) : null)))
 
       const appsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-        h('div', { className: 'ops-chips' }, hostPicker(cHost, setCHost),
+        h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost)),
           h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadInv(cHost || hosts[0]?.name, true) } }, busy === 'scan' ? T.rescanning : T.rescan)),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.tabs[3]), h('span', { className: 'ops-chip' }, String((inv?.apps || []).length))),
@@ -633,6 +1090,576 @@ window.__ModuleLoader__.load({
           }),
           fileState.msg ? h('p', { className: 'ops-ok', style: { padding: '0 14px 12px', margin: 0, fontSize: '12px' } }, fileState.msg) : null) : null)
 
+      const checkView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
+        h('div', { className: 'ops-grid2' },
+          h('div', { className: 'ops-card' },
+            h('div', { className: 'ops-card-h' }, h('span', null, T.diskScan),
+              h('span', { className: 'ops-chips' },
+                h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadDu(duPath.split('/').slice(0, -1).join('/') || '/') } }, T.up),
+                h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'du', onClick: () => { void loadDu() } }, busy === 'du' ? T.reading : T.scan))),
+            h('div', { style: { padding: '10px 14px' } },
+              h('input', { className: 'ops-input', value: duPath, onChange: e => setDuPath(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void loadDu() } })),
+            (duRows || []).length === 0 ? h('p', { className: 'ops-empty' }, busy === 'du' ? T.reading : T.empty)
+              : h('div', { className: 'ops-list' }, ...duRows.map(row => h('div', { key: row.path, className: 'ops-row', style: { gridTemplateColumns: '90px 1fr auto' } },
+                  h('span', { className: 'ops-mono' }, row.size),
+                  h('span', { className: 'ops-mono', title: row.path }, row.path),
+                  h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { setDuPath(row.path); void loadDu(row.path) } }, '→'))))),
+          h('div', { className: 'ops-card' },
+            h('div', { className: 'ops-card-h' }, h('span', null, T.process),
+              h('span', { className: 'ops-chips' },
+                h('button', { className: `ops-tab${psSort === 'cpu' ? ' on' : ''}`, onClick: () => { void loadPs('cpu') } }, T.byCpu),
+                h('button', { className: `ops-tab${psSort === 'mem' ? ' on' : ''}`, onClick: () => { void loadPs('mem') } }, T.byMem),
+                h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === 'ps', onClick: () => { void loadPs() } }, busy === 'ps' ? T.reading : T.scan))),
+            (psRows || []).length === 0 ? h('p', { className: 'ops-empty' }, busy === 'ps' ? T.reading : T.empty)
+              : h('div', { className: 'ops-list' }, ...(psRows || []).map(row => h('div', { key: row.pid, className: 'ops-row', style: { gridTemplateColumns: '70px 60px 60px 1fr auto' } },
+                  h('span', { className: 'ops-mono' }, row.pid),
+                  h('span', { className: 'ops-mono' }, row.cpu + '%'),
+                  h('span', { className: 'ops-mono' }, row.mem + '%'),
+                  h('span', { className: 'ops-mono', title: row.cmd }, row.cmd),
+                  h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === 'kill:' + row.pid, onClick: () => { void killPid(row.pid) } }, T.end)))))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.console),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'console', onClick: () => { void runConsole() } }, busy === 'console' ? T.reading : T.runCmd)),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('input', { className: 'ops-input', style: { flex: '1 1 320px' }, value: consoleCmd, placeholder: T.cmdPh, onChange: e => setConsoleCmd(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void runConsole() } })),
+            consoleHistory.length ? h('div', { className: 'ops-chips' }, ...consoleHistory.slice(0, 6).map(cmd => h('button', { key: cmd, className: 'ops-btn ops-btn-sm', onClick: () => setConsoleCmd(cmd) }, cmd.length > 28 ? cmd.slice(0, 28) + '…' : cmd))) : null,
+            h('pre', { className: 'ops-pre', style: { maxHeight: '30vh' } }, consoleOut || ''))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, T.ssl),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('input', { className: 'ops-input', style: { flex: '1 1 220px' }, value: sslDomain, placeholder: 'shenlongze.cn', onChange: e => setSslDomain(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void checkSsl() } }),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'ssl', onClick: () => { void checkSsl() } }, busy === 'ssl' ? T.reading : T.checkSsl)),
+            sslResult ? h('div', null,
+              h('div', { className: 'ops-sub' }, `${sslResult.domain}: ${sslResult.subject || ''}`),
+              h('div', { className: sslResult.daysLeft !== null && sslResult.daysLeft < 15 ? 'ops-bad' : 'ops-sub', style: { fontSize: '12px' } },
+                sslResult.daysLeft === null ? T.noExpire : `${T.expireAt} ${sslResult.notAfter} · ${T.daysLeft} ${sslResult.daysLeft}`)) : null)))
+
+      const logsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.logs),
+            h('span', { className: 'ops-chips' },
+              h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+                h('input', { type: 'checkbox', checked: logAuto, onChange: e => setLogAuto(e.target.checked) }), T.auto),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'logs', onClick: () => { void loadLogs() } }, busy === 'logs' ? T.reading : T.load))),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('input', { className: 'ops-input', style: { flex: '1 1 320px' }, value: logSource, placeholder: T.logSource, onChange: e => setLogSource(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void loadLogs() } }),
+              h('label', { className: 'ops-sub' }, T.lines,
+                h('input', { className: 'ops-input', type: 'number', min: 20, max: 1000, value: logLines, style: { width: '90px' }, onChange: e => setLogLines(Number(e.target.value)) }))),
+            h('pre', { className: 'ops-pre', style: { maxHeight: '55vh' } }, logText || (busy === 'logs' ? T.reading : '')))))
+
+      const filesView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.files + ' ' + fsPath),
+            h('span', { className: 'ops-chips' },
+              h('label', { className: 'ops-btn ops-btn-sm', style: { display: 'inline-flex', alignItems: 'center' } },
+                T.upload,
+                h('input', { type: 'file', style: { display: 'none' }, onChange: e => { void uploadFile(e.target.files?.[0]); e.target.value = '' } })),
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void fsMkdir() } }, T.newFolder))),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { const up = fsPath.split('/').slice(0, -1).join('/') || '/'; void loadFiles(up) } }, T.up),
+              h('input', { className: 'ops-input', style: { flex: '1 1 320px' }, value: fsPath, onChange: e => setFsPath(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void loadFiles() } }),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: fsBusy === 'list', onClick: () => { void loadFiles() } }, fsBusy === 'list' ? T.reading : T.refresh))),
+          (fsEntries || []).length === 0 ? h('p', { className: 'ops-empty' }, fsBusy ? T.reading : T.empty)
+            : h('div', { className: 'ops-list' }, ...(fsEntries || []).map(entry => h('div', { key: entry.path, className: 'ops-row', style: { gridTemplateColumns: '1fr 90px 140px auto' } },
+                h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+                  h('span', { className: 'ops-chip' }, entry.dir ? 'DIR' : (entry.link ? 'LNK' : 'FILE')),
+                  h('span', { className: 'ops-mono', title: entry.path, style: { cursor: entry.dir ? 'pointer' : 'default', color: entry.dir ? 'var(--dsw-alias-accent,#4c8dff)' : 'inherit' }, onClick: () => { if (entry.dir) void loadFiles(entry.path) } }, entry.name)),
+                h('span', { className: 'ops-dim' }, entry.dir ? '—' : `${(entry.size / 1024).toFixed(entry.size > 1048576 ? 0 : 1)} KB`),
+                h('span', { className: 'ops-dim' }, String(entry.mtime || '').replace('T', ' ')),
+                h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
+                  entry.dir
+                    ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadFiles(entry.path) } }, T.open)
+                    : h('button', { className: 'ops-btn ops-btn-sm', disabled: fsBusy === 'dl:' + entry.path, onClick: () => { void downloadFile(entry.path, entry.name) } }, fsBusy === 'dl:' + entry.path ? '…' : T.download),
+                  h('button', { className: 'ops-btn ops-btn-sm', disabled: fsBusy === 'del:' + entry.path, onClick: () => { void fsDelete(entry.path) } }, T.del)))))),
+        output ? h('pre', { className: 'ops-pre' }, output) : null)
+
+      const termKey = (event) => {
+        if (!term?.id) return
+        if (aiMode) {
+          if (event.key === 'Escape') { event.preventDefault(); setAiMode(false); setAiDraft(''); return }
+          if (event.key === 'Enter') { event.preventDefault(); void aiFill(aiDraft); return }
+          if (event.key === 'Backspace') { event.preventDefault(); setAiDraft(current => current.slice(0, -1)); return }
+          if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) {
+            event.preventDefault(); setAiDraft(current => current + event.key); return
+          }
+          return
+        }
+        if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault(); setAiMode(true); setAiDraft(''); return
+        }
+        const map = {
+          Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b',
+          ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D',
+          Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~', PageUp: '\x1b[5~', PageDown: '\x1b[6~',
+        }
+        let data
+        if (map[event.key]) data = map[event.key]
+        else if (event.ctrlKey && event.key.length === 1) data = String.fromCharCode(event.key.toUpperCase().charCodeAt(0) - 64)
+        else if (!event.metaKey && !event.altKey && event.key.length === 1) data = event.key
+        if (data === undefined) return
+        event.preventDefault()
+        void sendKey(data)
+      }
+
+
+      const dhost = () => detailHost || cHost
+
+      const loadChannels = async () => {
+        try { const data = await api('channels', {}, 20_000); setChannels(data.channels || []) } catch { setChannels([]) }
+      }
+
+      const saveChannel = async () => {
+        if (!/^https?:\/\//.test(channelForm.url.trim())) { setError(T.channelUrl); return }
+        setChBusy('add')
+        try {
+          const data = await api('channels', { method: 'POST', body: JSON.stringify(channelForm) }, 20_000)
+          setChannels(data.channels || [])
+          setChannelForm({ type: 'feishu', name: '飞书群', url: '', events: ['critical', 'warning'] })
+        } catch (e) { setError(String(e.message || e)) } finally { setChBusy('') }
+      }
+
+      const testChannelUi = async (id) => {
+        setChBusy('test:' + id)
+        try {
+          const result = await api('channels', { method: 'POST', body: JSON.stringify({ action: 'test', id }) }, 20_000)
+          setNotice(result.ok ? T.channelSent : `发送失败：HTTP ${result.status || '?'}`)
+          setTimeout(() => setNotice(''), 4000)
+        } catch (e) { setError(String(e.message || e)) } finally { setChBusy('') }
+      }
+
+      const removeChannelUi = async (id) => {
+        if (!window.confirm(T.channelRemove + '?')) return
+        try {
+          const data = await api('channels', { method: 'POST', body: JSON.stringify({ action: 'remove', id }) })
+          setChannels(data.channels || [])
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const loadHealth = async (host) => {
+        if (!host) return
+        setOpBusy('health')
+        try { setHealth(await api(`health?host=${encodeURIComponent(host)}`, {}, 60_000)) }
+        catch (e) { setError(String(e.message || e)) }
+        finally { setOpBusy('') }
+      }
+
+      const loadCerts = async (host) => {
+        if (!host) return
+        try { const data = await api(`certs?host=${encodeURIComponent(host)}`, {}, 60_000); setCerts(data.certs || []) }
+        catch { setCerts([]) }
+      }
+
+      const renewCertsNow = async (dryRun) => {
+        setOpBusy('renew')
+        try {
+          const data = await api('certs', { method: 'POST', body: JSON.stringify({ host: dhost(), dryRun }) }, 10 * 60_000)
+          setOpOut(data.output || '')
+          setNotice(dryRun ? '预演完成' : '续期命令已执行')
+          setTimeout(() => setNotice(''), 4000)
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
+      }
+
+      const loadBackups = async (host) => {
+        if (!host) return
+        try { const data = await api(`backups?host=${encodeURIComponent(host)}`, {}, 30_000); setBackups(data.backups || []) }
+        catch { setBackups([]) }
+      }
+
+      const doBackup = async () => {
+        setOpBusy('backup')
+        setOpOut('')
+        try {
+          const payload = { host: dhost(), ...backupForm, keep: Number(backupForm.keep) || 7 }
+          const record = await api('backups', { method: 'POST', body: JSON.stringify(payload) }, 25 * 60_000)
+          setOpOut(record.ok ? `备份完成：${record.file}（${(record.size / 1024).toFixed(0)} KB，${(record.ms / 1000).toFixed(1)}s）` : `备份失败：${record.error}`)
+          await loadBackups(dhost())
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
+      }
+
+      const restoreBackupNow = async (id) => {
+        if (!window.confirm(T.restoreWarn)) return
+        setOpBusy('restore:' + id)
+        try {
+          const data = await api('backups', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'restore', id }) }, 25 * 60_000)
+          setOpOut(data.ok ? '恢复完成' : `恢复失败：${data.output}`)
+          await loadBackups(dhost())
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
+      }
+
+      const removeBackupNow = async (id) => {
+        if (!window.confirm('删除这条备份？')) return
+        try {
+          const data = await api('backups', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'remove', id }) }, 60_000)
+          setBackups(data.backups || [])
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const loadCron = async (host) => {
+        if (!host) return
+        try { const data = await api(`cron?host=${encodeURIComponent(host)}`, {}, 30_000); setCronJobs(data.jobs || []) }
+        catch { setCronJobs([]) }
+      }
+
+      const addCronJob = async () => {
+        if (!cronForm.command.trim()) return
+        setOpBusy('cron')
+        try {
+          const schedule = cronForm.frequency === 'hourly'
+            ? { minute: cronForm.minute, hour: '*' }
+            : cronForm.frequency === 'weekly'
+              ? { minute: cronForm.minute, hour: cronForm.hour, weekday: '1' }
+              : { minute: cronForm.minute, hour: cronForm.hour }
+          await api('cron', { method: 'POST', body: JSON.stringify({ host: dhost(), command: cronForm.command, ...schedule }) }, 60_000)
+          setCronForm({ ...cronForm, command: '' })
+          await loadCron(dhost())
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
+      }
+
+      const removeCronJob = async (index) => {
+        setOpBusy('cron')
+        try {
+          await api('cron', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'remove', index }) }, 60_000)
+          await loadCron(dhost())
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
+      }
+
+      const loadDeploys = async (host) => {
+        if (!host) return
+        try { const data = await api(`deploy?host=${encodeURIComponent(host)}`, {}, 30_000); setDeployJobs(data.jobs || []) }
+        catch { setDeployJobs([]) }
+      }
+
+      const saveDeployJob = async () => {
+        setOpBusy('deploy-save')
+        try {
+          const data = await api('deploy', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'save', ...deployForm }) }, 60_000)
+          setDeployJobs(data.jobs || [])
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
+      }
+
+      const runDeployJob = async (id) => {
+        setOpBusy('deploy:' + id)
+        setOpOut('')
+        try {
+          const data = await api('deploy', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'run', id }) }, 30 * 60_000)
+          setOpOut((data.ok ? '发布成功' : `发布失败：${data.error || ''}${data.rolledBack ? '（已回滚）' : ''}`)
+            + '\n' + (data.steps || []).map(step => `[${step.ok ? '✓' : '✗'}] ${step.label}\n${step.output}`).join('\n\n'))
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
+      }
+
+      const loadHistory = async () => {
+        if (!histPath.trim()) return
+        setOpBusy('history')
+        try {
+          const data = await api(`file-history?path=${encodeURIComponent(histPath.trim())}&host=${encodeURIComponent(dhost())}`, {}, 30_000)
+          setHistList(data.backups || [])
+          setHistDiff(null)
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
+      }
+
+      const showDiff = async (backup) => {
+        try {
+          const data = await api('file-history', { method: 'POST', body: JSON.stringify({ host: dhost(), path: histPath.trim(), backup }) }, 30_000)
+          setHistDiff({ backup, diff: data.diff || '(无差异)' })
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const restoreVersion = async (backup) => {
+        if (!window.confirm(`${T.fileRestore}?`)) return
+        try {
+          const data = await api('file-history', { method: 'POST', body: JSON.stringify({ host: dhost(), path: histPath.trim(), action: 'restore', backup }) }, 60_000)
+          setNotice(data.ok ? '已回滚' : '回滚失败')
+          setTimeout(() => setNotice(''), 3000)
+          await loadHistory()
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const loadMonitors = async (host) => {
+        if (!host) return
+        try {
+          const data = await api(`monitors?host=${encodeURIComponent(host)}`, {}, 20_000)
+          setMonitors(data.monitors || [])
+        } catch { setMonitors([]) }
+      }
+
+      const saveMonitor = async () => {
+        const needsScript = monForm.type === 'script'
+        if (needsScript ? !monForm.script.trim() : !monForm.target.trim()) {
+          setError(needsScript ? T.monScript : T.monTarget)
+          return
+        }
+        setMonBusy('add')
+        try {
+          const payload = monEditId
+            ? { host: detailHost || cHost, action: 'update', id: monEditId, ...monForm }
+            : { host: detailHost || cHost, ...monForm }
+          const data = await api('monitors', { method: 'POST', body: JSON.stringify(payload) }, 45_000)
+          setMonitors(data.monitors || [])
+          setMonForm({ type: 'http', target: '', label: '', intervalMinutes: 5, language: 'shell', script: '' })
+          setMonEditId('')
+        } catch (e) { setError(String(e.message || e)) } finally { setMonBusy('') }
+      }
+
+      const editMonitor = (monitor) => {
+        setMonEditId(monitor.id)
+        setMonForm({
+          type: monitor.type,
+          target: monitor.target || '',
+          label: monitor.label || '',
+          intervalMinutes: monitor.intervalMinutes || 5,
+          language: monitor.language || 'shell',
+          script: monitor.script || '',
+        })
+      }
+
+      const testMonitor = async (id) => {
+        setMonBusy('test:' + id)
+        try {
+          await api('monitors', { method: 'POST', body: JSON.stringify({ host: detailHost || cHost, action: 'test', id }) }, 30_000)
+          await loadMonitors(detailHost || cHost)
+        } catch (e) { setError(String(e.message || e)) } finally { setMonBusy('') }
+      }
+
+      const removeMonitor = async (id) => {
+        if (!window.confirm(T.monRemove + '?')) return
+        try {
+          const data = await api('monitors', { method: 'POST', body: JSON.stringify({ host: detailHost || cHost, action: 'remove', id }) })
+          setMonitors(data.monitors || [])
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const openHost = (name) => {
+        setDetailHost(name)
+        setCHost(name)
+        setMHost(name)
+        setDetailTab('summary')
+        void loadMonitors(name)
+        void loadHealth(name)
+        void loadCerts(name)
+      }
+
+      const focusTerm = () => { const el = document.getElementById('ops-term'); if (el) el.focus() }
+
+      const askHost = async () => {
+        const question = askQuestion.trim()
+        if (!question || askBusy) return
+        const stamp = Date.now()
+        const replyId = 'a' + stamp
+        setAskLog(current => [...current, { id: 'u' + stamp, role: 'user', text: question, at: stamp },
+          { id: replyId, role: 'assistant', text: '', at: stamp, thinking: true }])
+        setAskQuestion('')
+        setAskBusy(true)
+        try {
+          const data = await api('ask', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, question }) }, timeoutFor('action') * 3)
+          setAskLog(current => current.map(message => message.id === replyId
+            ? { id: replyId, role: 'assistant', text: data.answer || '（没有回答）', at: Date.now(), transcript: data.transcript || [], needsConfirm: data.needsConfirm }
+            : message))
+        } catch (e) {
+          setAskLog(current => current.map(message => message.id === replyId
+            ? { id: replyId, role: 'assistant', text: String(e.message || e), at: Date.now(), transcript: [] }
+            : message))
+        } finally { setAskBusy(false) }
+      }
+
+      const copyText = async (text) => {
+        try {
+          await navigator.clipboard.writeText(text)
+          setChatNotice(T.copied)
+          setTimeout(() => setChatNotice(''), 1500)
+        } catch { /* clipboard unavailable */ }
+      }
+
+      const runNeedsConfirm = async (command) => {
+        if (!term?.id || term.closed) { setError(T.aiNeedTerm); return }
+        await sendKey(command + '\r')
+        focusTerm()
+      }
+
+      const generateCommand = async () => {
+        const intent = aiIntent.trim()
+        if (!intent) return
+        setAiBusy(true)
+        try {
+          const data = await api('ai-command', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, intent }) }, 60_000)
+          setAiResult(data)
+          setError('')
+        } catch (e) { setAiResult({ error: String(e.message || e) }) } finally { setAiBusy(false) }
+      }
+
+      const aiFill = async (intent) => {
+        const text = String(intent || '').trim()
+        if (!text) { setAiMode(false); return }
+        setBusy('aiFill')
+        try {
+          const data = await api('ai-command', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, intent: text }) }, 60_000)
+          await sendKey(data.command)
+          setNotice(`${T.aiFilled}：${data.command}`)
+          setTimeout(() => setNotice(''), 5000)
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy(''); setAiMode(false); setAiDraft(''); focusTerm() }
+      }
+
+      const runGenerated = async () => {
+        if (!aiResult?.command) return
+        if (!term?.id || term.closed) { setError(T.aiNeedTerm); return }
+        if (aiResult.dangerous && !window.confirm(T.risk + '\n\n' + aiResult.command)) return
+        await sendKey(aiResult.command + '\r')
+        setAiResult(null)
+        setAiIntent('')
+        focusTerm()
+      }
+
+      const quickCommands = (Array.isArray(config.quickCommands) && config.quickCommands.length > 0)
+        ? config.quickCommands
+        : ['df -h', 'free -h', 'uptime', 'systemctl --failed', 'docker ps', 'tail -n 30 /var/log/messages']
+
+      const terminalView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+        h('div', { className: 'ops-chips' },
+          (detailHost ? null : hostPicker(cHost, setCHost)),
+          term?.id
+            ? h('span', { className: term.closed ? 'ops-chip' : 'ops-chip ops-ok' }, term.closed ? '已断开' : '已连接')
+            : (busy === 'term' ? h('span', { className: 'ops-chip' }, T.connecting) : null),
+          term?.id
+            ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void closeTerm() } }, T.closeTerm)
+            : h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'term', onClick: () => { void openTerm() } }, busy === 'term' ? T.connecting : T.openTerm)),
+        h('p', { className: 'ops-sub', style: { margin: 0 } }, T.termHint),
+        aiMode
+          ? h('div', { className: 'ops-card', style: { borderColor: 'var(--dsw-alias-accent,#4c8dff)' } },
+              h('div', { className: 'ops-card-b' },
+                h('div', { className: 'ops-chips' },
+                  h('span', { className: 'ops-chip ops-ok' }, T.aiMode),
+                  h('span', { className: 'ops-mono' }, aiDraft || '…'),
+                  h('span', { className: 'ops-dim' }, T.aiModeHint))))
+          : null,
+        h('div', {
+          style: {
+            height: '58vh',
+            background: '#0b0e11',
+            border: '1px solid var(--dsw-alias-border,#3a3f45)',
+            borderRadius: '10px',
+            overflow: 'auto',
+            cursor: 'text',
+            position: 'relative',
+          },
+          onClick: focusTerm,
+        },
+          term?.id
+            ? h('pre', {
+                id: 'ops-term',
+                tabIndex: 0,
+                onKeyDown: termKey,
+                style: {
+                  margin: 0,
+                  padding: '12px 14px',
+                  color: '#d7e2ea',
+                  outline: 'none',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-all',
+                  fontFamily: 'ui-monospace,SFMono-Regular,Menlo,monospace',
+                  fontSize: '12.5px',
+                  lineHeight: 1.5,
+                  minHeight: '100%',
+                  boxSizing: 'border-box',
+                },
+              }, stripAnsi(term.output || '') + (term.closed ? '' : '█'))
+            : h('div', { style: { height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px' } },
+                h('button', { className: 'ops-btn ops-btn-primary', disabled: busy === 'term', onClick: () => { void openTerm() } },
+                  busy === 'term' ? T.connecting : `${T.clickConnect} ${cHost || hosts[0]?.name || ''}`),
+                h('p', { className: 'ops-sub', style: { margin: 0, maxWidth: '420px', textAlign: 'center' } }, T.tip))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.aiBar),
+            aiResult?.model ? h('span', { className: 'ops-chip' }, `${T.aiModel} ${aiResult.model}`) : null),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('input', {
+                className: 'ops-input',
+                style: { flex: '1 1 320px' },
+                value: aiIntent,
+                placeholder: T.aiPh,
+                onChange: e => setAiIntent(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter') void generateCommand() },
+              }),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: aiBusy, onClick: () => { void generateCommand() } },
+                aiBusy ? T.regenerating : T.gen)),
+            aiResult?.error ? h('p', { className: 'ops-err', style: { margin: 0 } }, aiResult.error) : null,
+            aiResult?.command ? h('div', null,
+              aiResult.explanation ? h('p', { className: 'ops-sub', style: { margin: '0 0 6px' } }, aiResult.explanation) : null,
+              h('pre', { className: 'ops-pre', style: { margin: '0 0 8px' } }, aiResult.command),
+              aiResult.dangerous ? h('p', { className: 'ops-warn', style: { margin: '0 0 8px', fontSize: '12px' } }, T.risk) : null,
+              h('div', { className: 'ops-chips' },
+                h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void runGenerated() } }, T.exec),
+                h('button', { className: 'ops-btn ops-btn-sm', disabled: aiBusy, onClick: () => { void generateCommand() } }, T.gen),
+                h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setAiResult(null) }, T.discard))) : null)),
+
+        term?.id && !term.closed
+          ? h('div', { className: 'ops-chips' },
+              h('span', { className: 'ops-chip' }, T.quickCmds),
+              ...quickCommands.map(cmd => h('button', { key: cmd, className: 'ops-btn ops-btn-sm', onClick: () => { void sendKey(cmd + '\r'); focusTerm() } }, cmd)))
+          : null)
+
+      React.useEffect(() => {
+        const el = document.getElementById('ops-chat')
+        if (el) el.scrollTop = el.scrollHeight
+      }, [askLog])
+
+      const messageView = (message) => {
+        const time = new Date(message.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+        const bubble = h('div', { className: 'ops-bubble' },
+          message.thinking ? (message.text || T.thinking) : message.text,
+          message.needsConfirm
+            ? h('div', { style: { marginTop: '8px' } },
+                h('div', { className: 'ops-warn', style: { fontSize: '12px', marginBottom: '4px' } }, T.needConfirm),
+                h('code', { className: 'ops-mono' }, message.needsConfirm),
+                h('button', { className: 'ops-btn ops-btn-sm', style: { marginLeft: '8px' }, onClick: () => { void runNeedsConfirm(message.needsConfirm) } }, T.runIt))
+            : null,
+          (message.transcript || []).length > 0
+            ? h('details', { style: { marginTop: '8px' } },
+                h('summary', { className: 'ops-dim', style: { cursor: 'pointer', fontSize: '12px' } }, `${T.askedCmds} (${message.transcript.length})`),
+                ...message.transcript.map((row, index) => h('div', { key: index, style: { marginTop: '6px' } },
+                  h('div', { className: 'ops-mono', style: { fontSize: '12px' } }, `$ ${row.command}`),
+                  h('pre', { className: 'ops-pre', style: { maxHeight: '160px', marginTop: '4px' } }, row.output || ''))))
+            : null)
+
+        const meta = h('div', { className: 'ops-meta' },
+          h('span', null, time),
+          message.role === 'assistant' && !message.thinking
+            ? h('button', { className: 'ops-copy', onClick: () => { void copyText(message.text) } }, T.copy)
+            : null)
+
+        return h('div', { key: message.id, className: `ops-msg ${message.role === 'user' ? 'user' : 'ai'}` },
+          bubble,
+          meta)
+      }
+
+      const assistantView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+        h('div', { className: 'ops-chips' },
+          hostPicker(cHost, setCHost),
+          h('span', { className: 'ops-chip' }, T.aiName),
+          chatNotice ? h('span', { className: 'ops-ok', style: { fontSize: '12px' } }, chatNotice) : null),
+        h('div', { className: 'ops-chat', id: 'ops-chat' },
+          askLog.length === 0
+            ? h('div', { style: { margin: 'auto', textAlign: 'center' } },
+                h('p', { className: 'ops-sub', style: { margin: 0 } }, T.askPh),
+                h('p', { className: 'ops-dim', style: { marginTop: '6px', fontSize: '12px' } }, '例如：mysql 运行了吗 / 磁盘还剩多少 / 谁在占 CPU'))
+            : askLog.map(messageView)),
+        h('div', { className: 'ops-composer' },
+          h('input', {
+            className: 'ops-input',
+            style: { flex: '1 1 320px' },
+            value: askQuestion,
+            placeholder: T.askPh,
+            onChange: e => setAskQuestion(e.target.value),
+            onKeyDown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void askHost() } },
+          }),
+          h('button', { className: 'ops-btn ops-btn-primary', disabled: askBusy, onClick: () => { void askHost() } },
+            askBusy ? T.thinking : T.send)))
+
       const settingsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.patrol), notice ? h('span', { className: 'ops-ok' }, notice) : null),
@@ -654,6 +1681,77 @@ window.__ModuleLoader__.load({
                 h('input', { className: 'ops-input', type: 'number', min: 10, max: 600, value: config.actionSec ?? 45, style: { width: '80px' }, onChange: e => setConfig({ ...config, actionSec: Number(e.target.value) }) })),
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.save)))),
         h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.aiSettings),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.aiSave)),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+                h('input', { type: 'checkbox', checked: aiModels.aiEnabled !== false, onChange: e => setAiModels({ ...aiModels, aiEnabled: e.target.checked }) }),
+                T.aiOn)),
+            h('select', {
+              className: 'ops-input',
+              value: aiModels.aiProvider && aiModels.aiModel ? `${aiModels.aiProvider}|${aiModels.aiModel}` : '',
+              onChange: e => {
+                const value = e.target.value
+                const [provider, model] = value.split('|')
+                setAiModels({ ...aiModels, aiProvider: provider || '', aiModel: model || '' })
+              },
+            },
+              h('option', { value: '' }, `${T.aiFollow}${aiModels.defaultSelection ? ` (${aiModels.defaultSelection.provider}/${aiModels.defaultSelection.model})` : ''}`),
+              ...(aiModels.providers || []).map(provider => h('optgroup', { key: provider.id, label: provider.name || provider.id },
+                ...(provider.models || []).map(model => h('option', { key: `${provider.id}|${model.id}`, value: `${provider.id}|${model.id}` }, model.name || model.id))))),
+            h('p', { className: 'ops-sub', style: { margin: 0 } }, T.aiPrivacy),
+            aiModels.defaultSelection
+              ? h('p', { className: 'ops-dim', style: { margin: 0, fontSize: '12px' } }, `${T.aiCurrent}: ${(aiModels.aiProvider && aiModels.aiModel) ? `${aiModels.aiProvider}/${aiModels.aiModel}` : `${aiModels.defaultSelection.provider}/${aiModels.defaultSelection.model}`}`)
+              : null)),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.channels)),
+          h('div', { className: 'ops-card-b' },
+            channels.length === 0
+              ? h('p', { className: 'ops-empty' }, T.channelEmpty)
+              : h('div', null, ...channels.map(channel => h('div', { key: channel.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.4fr auto' } },
+                  h('span', { className: 'ops-name' }, channel.name || channel.type),
+                  h('span', { className: 'ops-mono', style: { fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis' } },
+                    `${channel.type} · ${String(channel.url).replace(/^(https?:\/\/[^/]+).*/, '$1')}/… · ${(channel.events || []).join('/')}`),
+                  h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
+                    h('button', { className: 'ops-btn ops-btn-sm', disabled: chBusy === 'test:' + channel.id, onClick: () => { void testChannelUi(channel.id) } }, chBusy === 'test:' + channel.id ? T.reading : T.channelTest),
+                    h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeChannelUi(channel.id) } }, T.channelRemove))))),
+            h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
+              h('select', { className: 'ops-input', style: { width: '110px' }, value: channelForm.type, onChange: e => setChannelForm({ ...channelForm, type: e.target.value }) },
+                h('option', { value: 'feishu' }, '飞书'),
+                h('option', { value: 'dingtalk' }, '钉钉'),
+                h('option', { value: 'wecom' }, '企业微信'),
+                h('option', { value: 'webhook' }, '自定义')),
+              h('input', { className: 'ops-input', style: { width: '120px' }, value: channelForm.name, placeholder: T.channelName, onChange: e => setChannelForm({ ...channelForm, name: e.target.value }) }),
+              h('input', { className: 'ops-input', style: { flex: '1 1 280px' }, value: channelForm.url, placeholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/…', onChange: e => setChannelForm({ ...channelForm, url: e.target.value }) })),
+            h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+              h('span', { className: 'ops-chip' }, T.channelEvents),
+              ...['critical', 'warning', 'info'].map((level, index) => h('button', {
+                key: level,
+                className: `ops-tab${channelForm.events.includes(level) ? ' on' : ''}`,
+                onClick: () => setChannelForm({
+                  ...channelForm,
+                  events: channelForm.events.includes(level)
+                    ? channelForm.events.filter(item => item !== level)
+                    : [...channelForm.events, level],
+                }),
+              }, (T.channelLevels || [])[index])),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: chBusy === 'add', onClick: () => { void saveChannel() } }, chBusy === 'add' ? T.reading : T.channelAdd)),
+            h('p', { className: 'ops-sub', style: { margin: '8px 0 0' } }, T.channelHint))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.quickEdit),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.quickSave)),
+          h('div', { className: 'ops-card-b' },
+            h('textarea', {
+              className: 'ops-input',
+              style: { minHeight: '110px', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '12px' },
+              value: quickText,
+              placeholder: 'df -h\nfree -h',
+              onChange: e => setQuickText(e.target.value),
+              spellCheck: false,
+            }),
+            h('p', { className: 'ops-sub', style: { margin: 0 } }, T.quickHint))),
+        h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.tabs[0]), h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setAdding(v => !v) }, T.add)),
           adding ? h('div', { className: 'ops-form' },
             h('label', { className: 'ops-sub' }, T.name, h('input', { className: 'ops-input', value: form.name, disabled: Boolean(editName), onChange: e => setForm({ ...form, name: e.target.value }) })),
@@ -670,31 +1768,325 @@ window.__ModuleLoader__.load({
             h('span', { className: 'ops-mono' }, `${host.user ? host.user + '@' : ''}${host.host}:${host.port || 22}`),
             h('span', { className: 'ops-dim' }, `${host.name} · ${host.key || 'ssh agent'}`),
             h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === 'test:' + host.name, onClick: () => { void testHost(host.name) } }, busy === 'test:' + host.name ? T.testing : T.test),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === 'key:' + host.name, onClick: () => { void installKeyOn(host.name) } }, busy === 'key:' + host.name ? T.installing : T.installKey),
               h('button', { className: 'ops-btn ops-btn-sm', onClick: () => startEdit(host) }, T.edit),
               h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeHost(host.name) } }, T.remove))))))
 
-      const body = [overviewView, monitorView, configView, appsView, settingsView][tab]
+      const backupView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.backups), h('span', { className: 'ops-dim' }, dhost())),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              ...(T.monTypes ? [] : []),
+              h('button', { className: `ops-tab${backupForm.type === 'mysql' ? ' on' : ''}`, onClick: () => setBackupForm({ ...backupForm, type: 'mysql' }) }, T.backupDb),
+              h('button', { className: `ops-tab${backupForm.type === 'dir' ? ' on' : ''}`, onClick: () => setBackupForm({ ...backupForm, type: 'dir' }) }, T.backupDirKind)),
+            h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+              backupForm.type === 'mysql'
+                ? h('input', { className: 'ops-input', style: { flex: '1 1 200px' }, value: backupForm.database, placeholder: '数据库名（留空=全部）', onChange: e => setBackupForm({ ...backupForm, database: e.target.value }) })
+                : h('input', { className: 'ops-input', style: { flex: '1 1 260px' }, value: backupForm.path, placeholder: '/www/wwwroot 或 /etc/nginx', onChange: e => setBackupForm({ ...backupForm, path: e.target.value }) }),
+              h('input', { className: 'ops-input', style: { width: '160px' }, value: backupForm.dir, placeholder: '/home/backup', onChange: e => setBackupForm({ ...backupForm, dir: e.target.value }) }),
+              h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' } }, T.backupKeep,
+                h('input', { className: 'ops-input', type: 'number', min: 1, max: 90, style: { width: '70px' }, value: backupForm.keep, onChange: e => setBackupForm({ ...backupForm, keep: Number(e.target.value) }) })),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: opBusy === 'backup', onClick: () => { void doBackup() } }, opBusy === 'backup' ? T.reading : T.backupNow)),
+            opOut ? h('pre', { className: 'ops-pre', style: { maxHeight: '160px', marginTop: '8px' } }, opOut) : null)),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.backupList)),
+          h('div', { className: 'ops-card-b' },
+            backups.length === 0
+              ? h('p', { className: 'ops-empty' }, T.backupEmpty)
+              : h('div', null, ...backups.map(item => h('div', { key: item.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1fr auto' } },
+                  h('span', { className: 'ops-mono', style: { fontSize: '12px' } }, item.file),
+                  h('span', { className: 'ops-dim' }, `${(item.size / 1024).toFixed(0)} KB · ${fmt(item.at)}${item.ok ? '' : ' · 失败'}${item.removed ? ' · 已清理' : ''}`),
+                  h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
+                    h('button', { className: 'ops-btn ops-btn-sm', disabled: !item.ok || opBusy === 'restore:' + item.id, onClick: () => { void restoreBackupNow(item.id) } }, T.backupRestore),
+                    h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeBackupNow(item.id) } }, T.backupRemove))))))))
+
+      const cronView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.cron), h('span', { className: 'ops-dim' }, dhost())),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('select', { className: 'ops-input', style: { width: '110px' }, value: cronForm.frequency, onChange: e => setCronForm({ ...cronForm, frequency: e.target.value }) },
+                h('option', { value: 'daily' }, T.cronDaily),
+                h('option', { value: 'hourly' }, T.cronHourly),
+                h('option', { value: 'weekly' }, T.cronWeekly)),
+              cronForm.frequency === 'hourly' ? null : h('label', { className: 'ops-sub', style: { display: 'flex', gap: '4px', alignItems: 'center' } }, T.cronAt,
+                h('input', { className: 'ops-input', style: { width: '60px' }, value: cronForm.hour, onChange: e => setCronForm({ ...cronForm, hour: e.target.value }) })),
+              h('label', { className: 'ops-sub', style: { display: 'flex', gap: '4px', alignItems: 'center' } }, ':',
+                h('input', { className: 'ops-input', style: { width: '60px' }, value: cronForm.minute, onChange: e => setCronForm({ ...cronForm, minute: e.target.value }) })),
+              h('input', { className: 'ops-input', style: { flex: '1 1 260px' }, value: cronForm.command, placeholder: T.cronCmd, onChange: e => setCronForm({ ...cronForm, command: e.target.value }) }),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: opBusy === 'cron', onClick: () => { void addCronJob() } }, T.cronAdd))),
+          h('div', { className: 'ops-card-b' },
+            cronJobs.length === 0
+              ? h('p', { className: 'ops-empty' }, T.cronEmpty)
+              : h('div', null, ...cronJobs.map(job => h('div', { key: `${job.index}-${job.raw}`, className: 'ops-row', style: { gridTemplateColumns: '140px 1fr auto' } },
+                  h('span', { className: 'ops-mono', style: { fontSize: '12px' } }, job.schedule),
+                  h('span', { className: 'ops-mono', style: { fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis' } }, job.command),
+                  h('span', { style: { display: 'flex', justifyContent: 'flex-end' } },
+                    h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeCronJob(job.index) } }, T.cronRemove))))))))
+
+      const deployView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.deployNew)),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('input', { className: 'ops-input', style: { width: '140px' }, value: deployForm.name, placeholder: '名称', onChange: e => setDeployForm({ ...deployForm, name: e.target.value }) }),
+              h('input', { className: 'ops-input', style: { flex: '1 1 220px' }, value: deployForm.dir, placeholder: T.deployDir, onChange: e => setDeployForm({ ...deployForm, dir: e.target.value }) })),
+            h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+              h('input', { className: 'ops-input', style: { flex: '1 1 220px' }, value: deployForm.repo, placeholder: T.deployRepo, onChange: e => setDeployForm({ ...deployForm, repo: e.target.value }) }),
+              h('input', { className: 'ops-input', style: { width: '140px' }, value: deployForm.branch, placeholder: T.deployBranch, onChange: e => setDeployForm({ ...deployForm, branch: e.target.value }) })),
+            h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+              h('input', { className: 'ops-input', style: { flex: '1 1 200px' }, value: deployForm.build, placeholder: T.deployBuild, onChange: e => setDeployForm({ ...deployForm, build: e.target.value }) }),
+              h('input', { className: 'ops-input', style: { flex: '1 1 200px' }, value: deployForm.restart, placeholder: T.deployRestart, onChange: e => setDeployForm({ ...deployForm, restart: e.target.value }) })),
+            h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+              h('input', { className: 'ops-input', style: { flex: '1 1 260px' }, value: deployForm.health, placeholder: T.deployHealth, onChange: e => setDeployForm({ ...deployForm, health: e.target.value }) }),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: opBusy === 'deploy-save', onClick: () => { void saveDeployJob() } }, T.deploySave)))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.deploy)),
+          h('div', { className: 'ops-card-b' },
+            deployJobs.length === 0
+              ? h('p', { className: 'ops-empty' }, T.deployEmpty)
+              : h('div', null, ...deployJobs.map(job => h('div', { key: job.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.2fr auto' } },
+                  h('span', { className: 'ops-name' }, job.name || job.dir),
+                  h('span', { className: 'ops-dim' }, `${job.dir}${job.health ? ' · ' + job.health : ''}`),
+                  h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
+                    h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: opBusy === 'deploy:' + job.id, onClick: () => { void runDeployJob(job.id) } }, opBusy === 'deploy:' + job.id ? T.reading : T.deployRun),
+                    h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void api('deploy', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'remove', id: job.id }) }).then(d => setDeployJobs(d.jobs || [])) } }, T.deployRemove))))),
+            opOut ? h('pre', { className: 'ops-pre', style: { maxHeight: '260px', marginTop: '8px' } }, opOut) : null)))
+
+      const healthIssues = Array.isArray(health?.issues) ? health.issues : []
+      const healthScore = typeof health?.score === 'number' ? health.score : null
+      const healthLevel = health?.level || (healthScore === null ? '' : healthScore >= 90 ? 'ok' : healthScore >= 70 ? 'warn' : 'bad')
+
+      const healthCard = h('div', { className: 'ops-card' },
+        h('div', { className: 'ops-card-h' },
+          h('span', null, T.health,
+            healthScore !== null ? h('span', { className: healthLevel === 'ok' ? 'ops-ok' : healthLevel === 'warn' ? 'ops-warn' : 'ops-bad', style: { marginLeft: '8px' } },
+              `${healthScore} 分 · ${healthLevel === 'ok' ? T.scoreGood : healthLevel === 'warn' ? T.scoreWarn : T.scoreBad}`) : null),
+          h('button', { className: 'ops-btn ops-btn-sm', disabled: opBusy === 'health', onClick: () => { void loadHealth(dhost()) } }, opBusy === 'health' ? T.reading : T.healthNow)),
+        h('div', { className: 'ops-card-b' },
+          healthScore !== null && healthIssues.length === 0 ? h('p', { className: 'ops-ok', style: { margin: 0 } }, '✓ ' + T.noIssues) : null,
+          healthIssues.length > 0
+            ? h('div', null, ...healthIssues.slice(0, 4).map((issue, index) => h('div', { key: issue.id + index, className: 'ops-chips', style: { marginTop: index ? '6px' : 0 } },
+                h('span', { className: issue.level === 'critical' ? 'ops-bad' : issue.level === 'warning' ? 'ops-warn' : 'ops-dim', style: { fontSize: '13px' } },
+                  `${index === 0 ? '▸ ' : ''}${issue.text}`),
+                index === 0 ? h('span', { className: 'ops-chip' }, T.fixFirst) : null,
+                issue.action === 'cleanup' ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void cleanupHost(dhost()) } }, T.cleanup) : null,
+                issue.action === 'ps' ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDetailTab('monitor') }, T.tabs[1]) : null,
+                issue.action === 'units' ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDetailTab('apps') }, T.tabs[3]) : null,
+                issue.action === 'backup' ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDetailTab('backups') }, T.backups) : null,
+                issue.action === 'monitor' ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDetailTab('backups') }, T.monitors) : null,
+                issue.action === 'cert' ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void renewCertsNow(true) } }, T.certRenew) : null)))
+            : (healthScore !== null ? null : h('p', { className: 'ops-sub', style: { margin: 0 } }, T.loading))))
+
+      const certsCard = h('div', { className: 'ops-card' },
+        h('div', { className: 'ops-card-h' },
+          h('span', null, T.certs),
+          h('span', { className: 'ops-chips' },
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: opBusy === 'renew', onClick: () => { void renewCertsNow(true) } }, T.certRenew),
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: opBusy === 'renew', onClick: () => { void renewCertsNow(false) } }, T.certRenewReal))),
+        h('div', { className: 'ops-card-b' },
+          certs.length === 0
+            ? h('p', { className: 'ops-empty' }, T.certNone)
+            : h('div', null, ...certs.map(cert => h('div', { key: cert.domain, className: 'ops-row', style: { gridTemplateColumns: '1.2fr 1fr auto' } },
+                h('span', { className: 'ops-mono', style: { fontSize: '12px' } }, cert.domain),
+                h('span', { className: cert.days === null ? 'ops-dim' : cert.days <= 14 ? 'ops-warn' : 'ops-dim' },
+                  cert.days === null ? (cert.error || '无法读取') : `${cert.days} ${T.certDays} · ${fmt(cert.expiresAt)}`),
+                h('span', null)))),
+          opOut ? h('pre', { className: 'ops-pre', style: { maxHeight: '200px', marginTop: '8px' } }, opOut) : null))
+
+      const monitorsCard = h('div', { className: 'ops-card' },
+        h('div', { className: 'ops-card-h' },
+          h('span', null, T.monitors, monitors.length ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, String(monitors.length)) : null),
+          h('span', { className: 'ops-sub' }, T.monHttpHint)),
+        h('div', { className: 'ops-card-b' },
+          monitors.length === 0
+            ? h('p', { className: 'ops-empty' }, T.monEmpty)
+            : h('div', null, ...monitors.map(monitor => h('div', { key: monitor.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.1fr auto' } },
+                h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+                  h('i', { className: 'ops-dot ' + (monitor.lastOk === true ? 'ok' : monitor.lastOk === false ? 'bad' : '') }),
+                  h('span', { className: 'ops-name' }, monitor.label || `${monitor.type} ${monitor.target || ''}`),
+                  h('span', { className: 'ops-chip' }, monitor.type === 'script'
+                    ? `${(T.monTypes || []).find(([value]) => value === 'script')?.[1] || 'script'} · ${monitor.language || 'shell'}`
+                    : ((T.monTypes || []).find(([value]) => value === monitor.type)?.[1] || monitor.type))),
+                h('span', { className: 'ops-dim' }, monitor.last ? `${monitor.last.detail} · ${fmt(monitor.last.at)}` : T.monNever),
+                h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
+                  h('button', { className: 'ops-btn ops-btn-sm', disabled: monBusy === 'test:' + monitor.id, onClick: () => { void testMonitor(monitor.id) } }, T.monCheck),
+                  h('button', { className: 'ops-btn ops-btn-sm', onClick: () => editMonitor(monitor) }, T.monEdit),
+                  h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeMonitor(monitor.id) } }, T.monRemove))))),
+
+          h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
+            h('span', { className: 'ops-chip' }, T.monPreset),
+            ...(T.monPresets || []).map(([name, preset]) => h('button', {
+              key: name,
+              className: 'ops-btn ops-btn-sm',
+              onClick: () => { setMonEditId(''); setMonForm({ ...monForm, ...preset }) },
+            }, name))),
+
+          h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+            ...(T.monTypes || []).map(([value, label]) => h('button', {
+              key: value,
+              className: `ops-tab${monForm.type === value ? ' on' : ''}`,
+              onClick: () => setMonForm({ ...monForm, type: value }),
+            }, label))),
+          h('p', { className: 'ops-sub', style: { margin: '6px 0 0' } }, (T.monTypeHint || {})[monForm.type] || ''),
+          h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+            monForm.type === 'script'
+              ? h('select', { className: 'ops-input', style: { width: '110px' }, value: monForm.language || 'shell', onChange: e => setMonForm({ ...monForm, language: e.target.value }) },
+                  h('option', { value: 'shell' }, 'shell'),
+                  h('option', { value: 'python' }, 'python'),
+                  h('option', { value: 'js' }, 'js'))
+              : null,
+            monForm.type === 'script'
+              ? null
+              : h('input', { className: 'ops-input', style: { flex: '1 1 220px' }, value: monForm.target, placeholder: 'https://example.com 或 127.0.0.1:3306', onChange: e => setMonForm({ ...monForm, target: e.target.value }) }),
+            h('input', { className: 'ops-input', style: { width: '130px' }, value: monForm.label, placeholder: T.monLabel, onChange: e => setMonForm({ ...monForm, label: e.target.value }) }),
+            h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' } }, T.monInterval,
+              h('input', { className: 'ops-input', type: 'number', min: 1, max: 1440, style: { width: '70px' }, value: monForm.intervalMinutes, onChange: e => setMonForm({ ...monForm, intervalMinutes: Number(e.target.value) }) })),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: monBusy === 'add', onClick: () => { void saveMonitor() } },
+              monBusy === 'add' ? T.reading : (monEditId ? T.monSave : T.monAdd)),
+            monEditId ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { setMonEditId(''); setMonForm({ type: 'http', target: '', label: '', intervalMinutes: 5, language: 'shell', script: '' }) } }, T.monCancel) : null),
+
+          monForm.type === 'script'
+            ? h('div', { style: { marginTop: '8px' } },
+                h('textarea', {
+                  className: 'ops-input',
+                  style: { minHeight: '120px', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '12px' },
+                  value: monForm.script,
+                  placeholder: '#!/bin/bash\ncurl -sf http://127.0.0.1/ >/dev/null || exit 1',
+                  onChange: e => setMonForm({ ...monForm, script: e.target.value }),
+                  spellCheck: false,
+                }),
+                h('p', { className: 'ops-sub', style: { margin: '4px 0 0' } }, T.monScriptHint))
+            : null))
+
+      const hostDetailView = (() => {
+        const host = hosts.find(item => item.name === detailHost)
+        if (!host) return h('p', { className: 'ops-empty' }, T.noHosts)
+        const list = overview[host.name] || []
+        const sample = list[list.length - 1] || null
+        const st = statusOf(sample)
+        const conn = conns[host.name]
+        const uptimeText = sample?.uptimeSec
+          ? `${Math.floor(sample.uptimeSec / 86400)} 天 ${Math.floor((sample.uptimeSec % 86400) / 3600)} 小时`
+          : '—'
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+          h('div', { className: 'ops-card' },
+            h('div', { className: 'ops-card-h' },
+              h('span', null, h('i', { className: 'ops-dot ' + st.cls }), host.alias || host.name,
+                host.alias ? h('span', { className: 'ops-dim', style: { marginLeft: '8px', fontWeight: 400 } }, host.name) : null),
+              h('span', { className: st.cls === 'ok' ? 'ops-ok' : st.cls === 'warn' ? 'ops-warn' : 'ops-bad', style: { fontSize: '12px' } }, st.text)),
+            h('div', { className: 'ops-card-b' },
+              h('div', { className: 'ops-dim' },
+                `${host.user ? host.user + '@' : ''}${host.host}:${host.port || 22}`,
+                conn ? ` · ${conn.ok ? `${T.connected} ${conn.ms}ms` : T.disconnected}` : '',
+                sample?.ts ? ` · ${T.lastSample} ${fmt(new Date(sample.ts).toISOString())}` : ''),
+              h('div', { className: 'ops-nums' },
+                h('div', { className: 'ops-num' }, h('b', null, pct(sample?.cpu)), h('span', null, T.cpu),
+                  h('div', { className: 'ops-bar' }, h('i', { style: { width: Math.min(100, sample?.cpu ?? 0) + '%' } }))),
+                h('div', { className: 'ops-num' }, h('b', null, pct(sample?.mem)), h('span', null, T.mem),
+                  h('div', { className: 'ops-bar' }, h('i', { className: (sample?.mem ?? 0) >= 80 ? 'warn' : '', style: { width: Math.min(100, sample?.mem ?? 0) + '%' } }))),
+                h('div', { className: 'ops-num' }, h('b', null, pct(sample?.disk)), h('span', null, T.disk),
+                  h('div', { className: 'ops-bar' }, h('i', { className: (sample?.disk ?? 0) >= 90 ? 'bad' : (sample?.disk ?? 0) >= 75 ? 'warn' : '', style: { width: Math.min(100, sample?.disk ?? 0) + '%' } })))),
+              h('div', { className: 'ops-chips' },
+                h('span', { className: 'ops-dim' }, '负载 ' + (sample?.load1 ?? '—') + ' / ' + (sample?.load5 ?? '—') + ' / ' + (sample?.load15 ?? '—')),
+                h('span', { className: 'ops-dim' }, '进程 ' + (sample?.procs ?? '—')),
+                h('span', { className: 'ops-dim' }, 'TCP ' + (sample?.tcp ?? '—')),
+                h('span', { className: 'ops-dim' }, 'Swap ' + (sample?.swap ?? '—') + '%'),
+                h('span', { className: 'ops-dim' }, '已运行 ' + uptimeText)),
+              h('div', { className: 'ops-chips' },
+                h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void askAi(host.name, '') } }, T.diagnose),
+                h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDetailTab('logs') }, T.tabs[5]),
+                h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDetailTab('terminal') }, T.tabs[7]),
+                h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadBase(); void testHost(host.name) } }, T.test),
+                (sample?.disk ?? 0) >= 85
+                  ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void cleanupHost(host.name) } }, T.cleanup)
+                  : null))),
+          h('div', { style: { display: 'flex', gap: '14px', alignItems: 'center', flexWrap: 'wrap' } },
+            h('span', { className: 'ops-dim' }, T.cpu), h(Spark, { rows: list, field: 'cpu' }),
+            h('span', { className: 'ops-dim' }, T.mem), h(Spark, { rows: list, field: 'mem' }),
+            h('span', { className: 'ops-dim' }, T.disk), h(Spark, { rows: list, field: 'disk' })),
+          healthCard,
+          certsCard,
+          monitorsCard,
+          diag && diag.host === host.name ? diagView : null)
+      })()
+
+      const subTabs = [
+        ['summary', T.tabs[0]],
+        ['monitor', T.tabs[1]],
+        ['config', T.tabs[2]],
+        ['apps', T.tabs[3]],
+        ['logs', T.tabs[5]],
+        ['files', T.tabs[6]],
+        ['terminal', T.tabs[7]],
+        ['backups', T.backups],
+        ['cron', T.cron],
+        ['deploy', T.deploy],
+      ]
+
+      const subBody = detailHost
+        ? ({ summary: hostDetailView, monitor: monitorView, config: configView, apps: appsView, logs: logsView, files: filesView, terminal: terminalView, backups: backupView, cron: cronView, deploy: deployView }[detailTab] || hostDetailView)
+        : null
+
+      const topTabs = [[0, T.tabs[0]], [1, T.tabs[8]], [2, T.tabs[9]]]
+
+      const body = detailHost ? subBody : [overviewView, assistantView, settingsView][tab]
+
+      const header = h('div', { className: 'ops-top' },
+        h('div', null,
+          h('h1', { className: 'ops-title' }, detailHost ? (hosts.find(item => item.name === detailHost)?.alias || detailHost) : T.title),
+          h('p', { className: 'ops-sub' }, detailHost ? '这台服务器的全部信息' : T.sub)),
+        h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } },
+          busy ? h('span', { className: 'ops-dim' }, '⏳ ' + (busy === 'scan' ? T.rescanning : T.loading)) : null,
+          detailHost
+            ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { setDetailHost(null); void loadBase() } }, '← 返回所有服务器')
+            : h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadBase(); if (detailHost) void loadInv(cHost || detailHost, true) } }, T.refresh)))
+
+      const nav = detailHost
+        ? h('div', { className: 'ops-tabs' }, ...subTabs.map(([key, label]) =>
+            h('button', { key, className: `ops-tab${detailTab === key ? ' on' : ''}`, onClick: () => setDetailTab(key) }, label)))
+        : h('div', { className: 'ops-tabs' }, ...topTabs.map(([index, label]) =>
+            h('button', { key: label, className: `ops-tab${tab === index ? ' on' : ''}`, onClick: () => setTab(index) }, label)))
 
       return h('div', { className: 'ops-page' },
         h('style', null, CSS),
-        h('div', { className: 'ops-top' },
-          h('div', null,
-            h('h1', { className: 'ops-title' }, T.title),
-            h('p', { className: 'ops-sub' }, T.sub)),
-          h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } },
-            busy ? h('span', { className: 'ops-dim' }, '⏳ ' + (busy === 'scan' ? T.rescanning : T.loading)) : null,
-            h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadBase(); if (tab === 2 || tab === 3) void loadInv(cHost || hosts[0]?.name, true) } }, T.refresh))),
-        h('div', { className: 'ops-tabs' }, T.tabs.map((label, index) =>
-          h('button', { key: label, className: `ops-tab${tab === index ? ' on' : ''}`, onClick: () => setTab(index) }, label))),
+        header,
+        nav,
         error ? h('p', { className: 'ops-err' }, error) : null,
         body)
+    }
+
+    /** Keeps a render error visible instead of leaving an empty page. */
+    class Boundary extends React.Component {
+      constructor(props) {
+        super(props)
+        this.state = { error: null }
+      }
+      static getDerivedStateFromError(error) {
+        return { error }
+      }
+      render() {
+        if (this.state.error) {
+          return h('div', { style: { padding: '20px', color: 'var(--dsw-alias-danger,#ff6b6b)', fontSize: '13px', lineHeight: 1.7 } },
+            h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, '运维面板渲染失败'),
+            h('pre', { style: { whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '12px' } },
+              String(this.state.error?.stack || this.state.error?.message || this.state.error)))
+        }
+        return this.props.children
+      }
+    }
+
+    function PanelRoot() {
+      return h(Boundary, null, h(Panel))
     }
 
     function apply(ctx) {
       ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
         name: 'sidebar.panellist', id: PANEL, order: 7, label: () => LABEL[zh ? 'zh' : 'en'],
       }, Icon))
-      ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL }, Panel))
+      ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL }, PanelRoot))
     }
 
     return { isPlugin: true, inject: ['slots'], apply }

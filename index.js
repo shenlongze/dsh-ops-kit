@@ -13,8 +13,8 @@
  * @module dsh-ops-kit
  */
 
-import { execFile } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -180,6 +180,8 @@ function sshPassword(cfg, password, command, timeoutMs = 20_000) {
         username: cfg.user || process.env.USER,
         password,
         readyTimeout: Math.min(timeoutMs, 15_000),
+        keepaliveInterval: 15_000,
+        keepaliveCountMax: 3,
         tryKeyboard: false,
       })
     } catch (error) {
@@ -199,6 +201,8 @@ async function ssh(cfg, command, timeoutMs = 20_000) {
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=8',
     '-o', 'StrictHostKeyChecking=accept-new',
+    '-o', 'ServerAliveInterval=15',
+    '-o', 'ServerAliveCountMax=3',
   ]
   if (cfg.port) args.push('-p', String(cfg.port))
   if (cfg.key) args.push('-i', cfg.key)
@@ -262,6 +266,10 @@ const STATUS_COMMAND = [
   'echo "## failed-units"; (systemctl --failed --no-legend 2>/dev/null || echo "systemd not available")',
   'echo "## docker"; (docker ps --format "{{.Names}}\\t{{.Status}}" 2>/dev/null || echo "docker not available")',
 ].join('; ')
+
+function runStatus(cfg) {
+  return ssh(cfg, Array.isArray(STATUS_COMMAND) ? STATUS_COMMAND.join('\n') : STATUS_COMMAND, 25_000)
+}
 
 function statusOf(cfg) {
   return ssh(cfg, STATUS_COMMAND, 25_000)
@@ -486,6 +494,17 @@ function createApiHandler({ connection } = {}) {
           if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
           if (typeof body.intervalMinutes === 'number') patch.intervalMinutes = Math.max(1, Math.min(Math.round(body.intervalMinutes), 1440))
           if (typeof body.diskWarnPercent === 'number') patch.diskWarnPercent = Math.max(50, Math.min(Math.round(body.diskWarnPercent), 99))
+          if (typeof body.metricsMinutes === 'number') patch.metricsMinutes = Math.max(1, Math.min(Math.round(body.metricsMinutes), 60))
+          if (typeof body.aiEnabled === 'boolean') patch.aiEnabled = body.aiEnabled
+          if (typeof body.aiProvider === 'string') patch.aiProvider = body.aiProvider.slice(0, 80)
+          if (typeof body.aiModel === 'string') patch.aiModel = body.aiModel.slice(0, 120)
+          if (Array.isArray(body.quickCommands)) {
+            patch.quickCommands = body.quickCommands
+              .map(item => String(item ?? '').trim())
+              .filter(Boolean)
+              .slice(0, 12)
+              .map(item => item.slice(0, 160))
+          }
           if (typeof body.timeoutSec === 'number') patch.timeoutSec = Math.max(5, Math.min(Math.round(body.timeoutSec), 300))
           if (typeof body.scanSec === 'number') patch.scanSec = Math.max(10, Math.min(Math.round(body.scanSec), 600))
           if (typeof body.actionSec === 'number') patch.actionSec = Math.max(10, Math.min(Math.round(body.actionSec), 600))
@@ -610,6 +629,355 @@ function createApiHandler({ connection } = {}) {
         return
       }
 
+      if (route === 'du' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await diskUsage(cfg, String(body.path ?? '/')))
+        return
+      }
+
+      if (route === 'ps' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await processList(cfg, url.searchParams.get('sort') ?? 'cpu'))
+        return
+      }
+
+      if (route === 'kill' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        if (body.confirm !== true) { sendJson(res, 400, { error: 'killing a process needs confirm=true' }); return }
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await killProcess(cfg, body.pid, body.signal))
+        return
+      }
+
+      if (route === 'tail' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await tailLog(cfg, url.searchParams.get('source') ?? '', url.searchParams.get('lines') ?? 200))
+        return
+      }
+
+      if (route === 'ssl' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await sslCheck(cfg, body.domain))
+        return
+      }
+
+      if (route === 'files' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await listDir(cfg, url.searchParams.get('path') ?? '/'))
+        return
+      }
+
+      if (route === 'download' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await downloadFile(cfg, url.searchParams.get('path') ?? ''))
+        return
+      }
+
+      if (route === 'upload' && method === 'POST') {
+        const body = (await readBody(req, 12 * 1024 * 1024)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await uploadFile(cfg, String(body.path ?? ''), String(body.base64 ?? '')))
+        return
+      }
+
+      if (route === 'fs' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await fsAction(cfg, String(body.action ?? ''), String(body.path ?? ''), body.confirm))
+        return
+      }
+
+      if (route === 'conn' && method === 'GET') {
+        sendJson(res, 200, { connections: await loadConnections() })
+        return
+      }
+
+      if (route === 'test' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await testConnection(cfg))
+        return
+      }
+
+      if (route === 'install-key' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await installKey(cfg))
+        return
+      }
+
+      if (route === 'term/open' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await openTerminal(cfg, body.cols, body.rows))
+        return
+      }
+
+      if (route === 'term/poll' && method === 'GET') {
+        sendJson(res, 200, terminalPoll(url.searchParams.get('id') ?? '', url.searchParams.get('since') ?? 0))
+        return
+      }
+
+      if (route === 'term/input' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        sendJson(res, 200, terminalInput(String(body.id ?? ''), String(body.data ?? '')))
+        return
+      }
+
+      if (route === 'term/resize' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        sendJson(res, 200, terminalResize(String(body.id ?? ''), body.cols, body.rows))
+        return
+      }
+
+      if (route === 'term/close' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        sendJson(res, 200, terminalClose(String(body.id ?? '')))
+        return
+      }
+
+      if (route === 'ai-command' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await aiCommand(cfg, body.intent))
+        return
+      }
+
+      if (route === 'ask' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await askAboutHost(cfg, String(body.question ?? '')))
+        return
+      }
+
+      if (route === 'ai-models' && method === 'GET') {
+        const ctx = hostCtx
+        const llm = ctx ? (typeof ctx.get === 'function' ? (ctx.get('llm') ?? ctx.llm) : ctx.llm) : null
+        const defaults = ctx ? (typeof ctx.get === 'function' ? (ctx.get('agentDefaultModel') ?? ctx.agentDefaultModel) : ctx.agentDefaultModel) : null
+        const providers = await collectModels(llm)
+        const config = await loadConfig()
+        sendJson(res, 200, {
+          aiEnabled: config.aiEnabled !== false,
+          aiProvider: config.aiProvider || '',
+          aiModel: config.aiModel || '',
+          defaultSelection: defaults?.currentSelection?.() ?? null,
+          providers,
+        })
+        return
+      }
+
+      if (route === 'monitors' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        const all = await loadMonitors()
+        sendJson(res, 200, { host: cfg.name, monitors: all[cfg.name] || [] })
+        return
+      }
+
+      if (route === 'monitors' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        const all = await loadMonitors()
+        const list = all[cfg.name] || []
+        if (body.action === 'remove') {
+          all[cfg.name] = list.filter(item => item.id !== body.id)
+          await saveMonitors(all)
+          sendJson(res, 200, { host: cfg.name, monitors: all[cfg.name] })
+          return
+        }
+        if (body.action === 'update' && body.id) {
+          const monitor = list.find(item => item.id === body.id)
+          if (!monitor) { sendJson(res, 404, { error: 'monitor not found' }); return }
+          if (body.type) monitor.type = ['http', 'port', 'process', 'service', 'script'].includes(body.type) ? body.type : monitor.type
+          if (body.target !== undefined) monitor.target = String(body.target).trim().slice(0, 200)
+          if (body.label !== undefined) monitor.label = String(body.label).trim().slice(0, 40)
+          if (body.intervalMinutes !== undefined) monitor.intervalMinutes = Math.max(1, Math.min(Number(body.intervalMinutes) || 5, 1440))
+          if (body.language !== undefined) monitor.language = ['shell', 'python', 'js'].includes(body.language) ? body.language : monitor.language
+          if (body.script !== undefined) monitor.script = String(body.script).slice(0, 4000)
+          await saveMonitors(all)
+          const result = await runMonitor(cfg, monitor)
+          monitor.last = result
+          monitor.lastOk = result.ok
+          await saveMonitors(all)
+          sendJson(res, 200, { host: cfg.name, monitors: all[cfg.name] })
+          return
+        }
+        if (body.action === 'test' && body.id) {
+          const monitor = list.find(item => item.id === body.id)
+          if (!monitor) { sendJson(res, 404, { error: 'monitor not found' }); return }
+          const result = await runMonitor(cfg, monitor)
+          monitor.last = result
+          monitor.lastOk = result.ok
+          await saveMonitors(all)
+          sendJson(res, 200, { host: cfg.name, id: monitor.id, result })
+          return
+        }
+        const monitor = {
+          id: `m${Date.now().toString(36)}`,
+          type: ['http', 'port', 'process', 'service', 'script'].includes(body.type) ? body.type : 'http',
+          target: String(body.target ?? '').trim().slice(0, 200),
+          label: String(body.label ?? '').trim().slice(0, 40),
+          intervalMinutes: Math.max(1, Math.min(Number(body.intervalMinutes) || 5, 1440)),
+          createdAt: new Date().toISOString(),
+          ...(['shell', 'python', 'js'].includes(body.language) ? { language: body.language } : {}),
+          ...(body.script ? { script: String(body.script).slice(0, 4000) } : {}),
+        }
+        if (monitor.type === 'script' ? !monitor.script : !monitor.target) {
+          sendJson(res, 400, { error: monitor.type === 'script' ? 'script is required' : 'target is required' })
+          return
+        }
+        all[cfg.name] = [...list, monitor]
+        await saveMonitors(all)
+        const result = await runMonitor(cfg, monitor)
+        all[cfg.name] = all[cfg.name].map(item => item.id === monitor.id ? { ...item, last: result, lastOk: result.ok } : item)
+        await saveMonitors(all)
+        sendJson(res, 200, { host: cfg.name, monitors: all[cfg.name] })
+        return
+      }
+
+      if (route === 'backups' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        const all = await loadJsonFile('backups.json', {})
+        sendJson(res, 200, { host: cfg.name, backups: all[cfg.name] || [] })
+        return
+      }
+
+      if (route === 'backups' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        if (body.action === 'restore') { sendJson(res, 200, await restoreBackup(cfg, body.id)); return }
+        if (body.action === 'remove') {
+          const all = await loadJsonFile('backups.json', {})
+          const list = all[cfg.name] || []
+          const record = list.find(item => item.id === body.id)
+          if (record) await ssh(cfg, `rm -f ${q(record.file)}`, 30_000)
+          all[cfg.name] = list.filter(item => item.id !== body.id)
+          await saveJsonFile('backups.json', all)
+          sendJson(res, 200, { host: cfg.name, backups: all[cfg.name] })
+          return
+        }
+        sendJson(res, 200, await runBackup(cfg, body))
+        return
+      }
+
+      if (route === 'health' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await computeHealth(cfg))
+        return
+      }
+
+      if (route === 'certs' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, { host: cfg.name, certs: await scanCerts(cfg) })
+        return
+      }
+
+      if (route === 'certs' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await renewCerts(cfg, body.dryRun !== false))
+        return
+      }
+
+      if (route === 'cron' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, { host: cfg.name, jobs: await listCron(cfg) })
+        return
+      }
+
+      if (route === 'cron' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        if (body.action === 'remove') { sendJson(res, 200, await removeCron(cfg, body.index)); return }
+        sendJson(res, 200, await addCron(cfg, body))
+        return
+      }
+
+      if (route === 'file-history' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, { host: cfg.name, backups: await fileHistory(cfg, url.searchParams.get('path') ?? '') })
+        return
+      }
+
+      if (route === 'file-history' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        if (body.action === 'restore') { sendJson(res, 200, await fileRestore(cfg, body.path, body.backup)); return }
+        sendJson(res, 200, await fileDiff(cfg, body.path, body.backup))
+        return
+      }
+
+      if (route === 'deploy' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        const all = await loadJsonFile('deploys.json', {})
+        sendJson(res, 200, { host: cfg.name, jobs: all[cfg.name] || [] })
+        return
+      }
+
+      if (route === 'deploy' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        const all = await loadJsonFile('deploys.json', {})
+        const list = all[cfg.name] || []
+        if (body.action === 'remove') {
+          all[cfg.name] = list.filter(item => item.id !== body.id)
+          await saveJsonFile('deploys.json', all)
+          sendJson(res, 200, { host: cfg.name, jobs: all[cfg.name] })
+          return
+        }
+        if (body.action === 'save') {
+          const job = { id: body.id || `d${Date.now().toString(36)}`, name: String(body.name || '发布').slice(0, 40), dir: body.dir, repo: body.repo || '', branch: body.branch || 'origin/main', build: body.build || '', restart: body.restart || '', health: body.health || '', rollback: body.rollback !== false }
+          all[cfg.name] = body.id ? list.map(item => item.id === body.id ? { ...item, ...job } : item) : [...list, job]
+          await saveJsonFile('deploys.json', all)
+          sendJson(res, 200, { host: cfg.name, jobs: all[cfg.name] })
+          return
+        }
+        const job = list.find(item => item.id === body.id) || body.job
+        if (!job) { sendJson(res, 404, { error: '发布任务不存在' }); return }
+        sendJson(res, 200, await runDeploy(cfg, job))
+        return
+      }
+
+      if (route === 'channels' && method === 'GET') {
+        const { channels } = await loadChannels()
+        sendJson(res, 200, { channels })
+        return
+      }
+
+      if (route === 'channels' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const all = await loadChannels()
+        const list = all.channels
+        if (body.action === 'remove') {
+          all.channels = list.filter(item => item.id !== body.id)
+          await saveChannels(all)
+          sendJson(res, 200, { channels: all.channels })
+          return
+        }
+        if (body.action === 'test') {
+          const channel = list.find(item => item.id === body.id) || { type: body.type || 'webhook', url: body.url }
+          if (!channel?.url) { sendJson(res, 400, { error: 'webhook url is required' }); return }
+          sendJson(res, 200, await testChannel(channel))
+          return
+        }
+        const type = CHANNEL_TYPES.includes(body.type) ? body.type : 'webhook'
+        const url = String(body.url || '').trim()
+        if (!/^https?:\/\//.test(url)) { sendJson(res, 400, { error: 'webhook url must start with http(s)://' }); return }
+        const channel = {
+          id: body.id || `c${Date.now().toString(36)}`,
+          type,
+          name: String(body.name || type).slice(0, 40),
+          url,
+          events: Array.isArray(body.events) && body.events.length ? body.events : ['critical', 'warning'],
+          enabled: body.enabled !== false,
+        }
+        all.channels = body.id ? list.map(item => item.id === body.id ? { ...item, ...channel } : item) : [...list, channel]
+        await saveChannels(all)
+        sendJson(res, 200, { channels: all.channels })
+        return
+      }
+
       sendJson(res, 404, { error: 'not found' })
     } catch (error) {
       sendJson(res, 500, { error: error?.message ?? String(error) })
@@ -619,7 +987,19 @@ function createApiHandler({ connection } = {}) {
 
 
 
-const DEFAULT_CONFIG = { enabled: true, intervalMinutes: 10, diskWarnPercent: 90, metricsMinutes: 5, timeoutSec: 25, scanSec: 90, actionSec: 45 }
+const DEFAULT_CONFIG = {
+  enabled: true,
+  intervalMinutes: 10,
+  diskWarnPercent: 90,
+  metricsMinutes: 5,
+  timeoutSec: 25,
+  scanSec: 90,
+  actionSec: 45,
+  quickCommands: ['df -h', 'free -h', 'uptime', 'systemctl --failed', 'docker ps', 'tail -n 30 /var/log/messages'],
+  aiEnabled: true,
+  aiProvider: '',
+  aiModel: '',
+}
 const ALERT_LIMIT = 200
 
 function configFile() { return join(kitDir(), 'config.json') }
@@ -670,9 +1050,11 @@ async function loadAlerts() {
 }
 
 async function appendAlerts(rows) {
-  const all = [...rows, ...(await loadAlerts())].slice(0, ALERT_LIMIT)
+  const list = (rows || []).filter(Boolean)
+  const all = [...list, ...(await loadAlerts())].slice(0, ALERT_LIMIT)
   await mkdir(kitDir(), { recursive: true })
   await writeFile(alertsFile(), JSON.stringify({ entries: all }, null, 2) + '\n', 'utf8')
+  if (list.length > 0) void dispatchAlerts(list).catch(() => {})
   return all
 }
 
@@ -854,35 +1236,61 @@ async function loadMetrics(host, sinceMs = 0) {
   }
 }
 
-const METRICS_COMMAND = [
-  'echo "LOAD $(cat /proc/loadavg 2>/dev/null | cut -d" " -f1)"',
-  'echo "CORES $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"',
-  'echo "MEM $(free -m 2>/dev/null | awk \'/Mem:/{print $3"/"$2}\')"',
-  'echo "DISK $(df -P / 2>/dev/null | awk \'NR==2{gsub("%","",$5);print $5}\')"',
-].join('; ')
+const METRICS_COMMAND = `
+read -r _ u1 n1 s1 i1 w1 q1 sq1 st1 _ < /proc/stat
+sleep 1
+read -r _ u2 n2 s2 i2 w2 q2 sq2 st2 _ < /proc/stat
+t1=$((u1+n1+s1+i1+w1+q1+sq1+st1)); t2=$((u2+n2+s2+i2+w2+q2+sq2+st2))
+id1=$((i1+w1)); id2=$((i2+w2)); dt=$((t2-t1)); di=$((id2-id1))
+if [ "$dt" -gt 0 ]; then echo "CPU $((100 - di*100/dt))"; else echo "CPU 0"; fi
+awk '{print "LOAD "$1" "$2" "$3}' /proc/loadavg 2>/dev/null
+awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} /^SwapTotal/{s=$2} /^SwapFree/{f=$2} END{print "MEM "t" "a" "s" "f}' /proc/meminfo 2>/dev/null
+df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5);print "DISK "$5}'
+awk -F'[: ]+' '/^ *(eth|ens|enp|eno)/{rx+=$3;tx+=$11} END{print "NET "rx" "tx}' /proc/net/dev 2>/dev/null
+awk '{r+=$3; w+=$7} END{print "IO "r" "w}' /proc/diskstats 2>/dev/null
+echo "PROCS $(ls /proc 2>/dev/null | grep -c '^[0-9][0-9]*$')"
+awk '{print "UPTIME "int($1)}' /proc/uptime 2>/dev/null
+echo "TCP $(ss -H -tan state established 2>/dev/null | wc -l)"
+`
 
-/** One metrics sample for a host: cpu (load/cores), memory %, disk %. */
+/** One rich metrics sample: cpu %, load, memory, swap, disk, net, io, procs, tcp. */
 async function sampleMetrics(cfg) {
-  const result = await ssh(cfg, METRICS_COMMAND, 15_000)
+  const result = await ssh(cfg, METRICS_COMMAND, 25_000)
   if (!result.ok) return { host: cfg.name, ts: Date.now(), ok: false }
   const read = (key) => {
     const match = result.stdout.match(new RegExp(`^${key} (.*)$`, 'm'))
     return match ? match[1].trim() : ''
   }
-  const load = Number(read('LOAD'))
-  const cores = Number(read('CORES')) || 1
-  const mem = read('MEM').split('/').map(Number)
-  const disk = Number(read('DISK'))
-  const cpu = Number.isFinite(load) ? Math.min(100, Math.round((load / cores) * 100)) : null
-  const memPct = mem.length === 2 && mem[1] > 0 ? Math.round((mem[0] / mem[1]) * 100) : null
+  const num = (value) => {
+    const n = Number(value)
+    return Number.isFinite(n) ? n : null
+  }
+  const load = read('LOAD').split(/\s+/).map(Number)
+  const mem = read('MEM').split(/\s+/).map(Number)
+  const net = read('NET').split(/\s+/).map(Number)
+  const io = read('IO').split(/\s+/).map(Number)
+  const memTotal = mem[0] || 0
+  const memAvail = mem[1] || 0
+  const swapTotal = mem[2] || 0
+  const swapFree = mem[3] || 0
   return {
     host: cfg.name,
     ts: Date.now(),
     ok: true,
-    cpu,
-    mem: memPct,
-    disk: Number.isFinite(disk) ? disk : null,
-    load: Number.isFinite(load) ? load : null,
+    cpu: num(read('CPU')),
+    load1: num(load[0]),
+    load5: num(load[1]),
+    load15: num(load[2]),
+    mem: memTotal > 0 ? Math.round(((memTotal - memAvail) / memTotal) * 100) : null,
+    swap: swapTotal > 0 ? Math.round(((swapTotal - swapFree) / swapTotal) * 100) : 0,
+    disk: num(read('DISK')),
+    rx: Number.isFinite(net[0]) ? net[0] : null,
+    tx: Number.isFinite(net[1]) ? net[1] : null,
+    ioRead: Number.isFinite(io[0]) ? io[0] : null,
+    ioWrite: Number.isFinite(io[1]) ? io[1] : null,
+    procs: num(read('PROCS')),
+    uptimeSec: num(read('UPTIME')),
+    tcp: num(read('TCP')),
   }
 }
 
@@ -1067,14 +1475,7 @@ async function writeRemoteFile(cfg, path, content) {
  */
 /** Ask the harness LLM (the user's default model) to explain the gathered facts. */
 async function aiDiagnose(facts, question) {
-  const ctx = hostCtx
-  if (!ctx) return null
-  const llm = typeof ctx.get === 'function' ? (ctx.get('llm') ?? ctx.llm) : ctx.llm
-  const defaults = typeof ctx.get === 'function' ? (ctx.get('agentDefaultModel') ?? ctx.agentDefaultModel) : ctx.agentDefaultModel
-  if (!llm || typeof llm.stream !== 'function') return null
   try {
-    const selection = defaults?.currentSelection?.()
-    if (!selection?.provider || !selection?.model) return null
     const prompt = [
       '你是服务器运维助手，面对的是不懂技术的用户。',
       '下面是一台服务器的真实检查数据：',
@@ -1088,16 +1489,7 @@ async function aiDiagnose(facts, question) {
       '3) 最后给 1-3 条建议，每条说明点哪里或做什么；',
       '4) 不要用 Markdown 标题和表格，不要超过 200 字，不要编造数据里没有的信息。',
     ].join('\n')
-    let text = ''
-    for await (const chunk of llm.stream({
-      provider: selection.provider,
-      model: selection.model,
-      maxTokens: 1500,
-      messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-    })) {
-      if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
-      if (chunk?.type === 'finish' && chunk.reason?.kind === 'error') return null
-    }
+    const { text } = await llmText(prompt, 1500)
     const trimmed = text.trim()
     if (trimmed.length < 20) return { error: `回答过短（${trimmed.length} 字），可能是模型输出被截断` }
     return { text: trimmed }
@@ -1227,6 +1619,1128 @@ async function diagnose(cfg, question = '') {
     aiError: aiResult?.error ?? null,
     at: new Date().toISOString(),
   }
+}
+
+
+/** Directory sizes one level below `path`, largest last. */
+async function diskUsage(cfg, path = '/') {
+  const safe = String(path || '/').replace(/[;&|`$><\n]/g, '')
+  const result = await ssh(cfg, `du -xh --max-depth=1 ${JSON.stringify(safe)} 2>/dev/null | sort -h | tail -25`, 45_000)
+  const rows = String(result.stdout || '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const [size, ...rest] = line.split('\t')
+      return { size, path: rest.join('\t') }
+    })
+    .filter(row => row.path)
+  return { host: cfg.name, path: safe, ok: result.ok, rows: rows.reverse(), error: result.ok ? '' : cleanStderr(result.stderr) }
+}
+
+/** Top processes by CPU. */
+async function processList(cfg, sort = 'cpu', limit = 20) {
+  const key = sort === 'mem' ? '-%mem' : '-%cpu'
+  const command = `ps -eo pid,user,%cpu,%mem,etime,args --sort=${key} 2>/dev/null | head -${Math.min(Math.max(Number(limit) || 20, 5), 50)}`
+  const result = await ssh(cfg, command, 20_000)
+  const rows = String(result.stdout || '').split('\n').slice(1).map(line => {
+    const match = line.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\S+)\s+(.*)$/)
+    if (!match) return null
+    return { pid: Number(match[1]), user: match[2], cpu: Number(match[3]), mem: Number(match[4]), uptime: match[5], cmd: match[6].slice(0, 120) }
+  }).filter(Boolean)
+  return { host: cfg.name, ok: result.ok, rows, error: result.ok ? '' : cleanStderr(result.stderr) }
+}
+
+/** Send one signal to a pid (TERM by default). */
+async function killProcess(cfg, pid, signal = 'TERM') {
+  const safeSignal = ['TERM', 'KILL', 'HUP', 'STOP', 'CONT'].includes(String(signal).toUpperCase()) ? String(signal).toUpperCase() : 'TERM'
+  if (!/^\d+$/.test(String(pid))) throw new Error('pid must be a number')
+  const result = await ssh(cfg, `kill -${safeSignal} ${Number(pid)} 2>&1; echo EXIT:$?`, 15_000)
+  return { host: cfg.name, pid: Number(pid), signal: safeSignal, ...summary(result, cfg) }
+}
+
+/** Last N lines from a journal unit or a log file. */
+async function tailLog(cfg, source, lines = 200) {
+  const n = Math.min(Math.max(Number(lines) || 200, 20), 1000)
+  const raw = String(source || '')
+  let command
+  if (raw.startsWith('file:')) {
+    const path = raw.slice(5)
+    if (!/^\/[A-Za-z0-9._\/-]+$/.test(path)) throw new Error('bad log path')
+    command = `tail -n ${n} ${JSON.stringify(path)} 2>&1`
+  } else {
+    const unit = raw.replace(/[^A-Za-z0-9@._:-]/g, '')
+    command = `journalctl -u ${unit} -n ${n} --no-pager 2>&1`
+  }
+  const result = await ssh(cfg, command, 25_000)
+  return { host: cfg.name, source: raw, ok: result.ok, lines: String(result.stdout || '').slice(0, 60_000), error: result.ok ? '' : cleanStderr(result.stderr) }
+}
+
+/** TLS certificate expiry for a domain (checked from the host itself). */
+async function sslCheck(cfg, domain) {
+  const host = String(domain || '').replace(/[^A-Za-z0-9.-]/g, '')
+  if (!host) throw new Error('domain is required')
+  const command = `echo | timeout 12 openssl s_client -servername ${host} -connect ${host}:443 2>/dev/null | openssl x509 -noout -subject -issuer -dates 2>/dev/null`
+  const result = await ssh(cfg, command, 25_000)
+  const text = String(result.stdout || '')
+  const notAfter = (text.match(/notAfter=(.+)/) || [])[1] || ''
+  const expire = notAfter ? new Date(notAfter) : null
+  const days = expire && !Number.isNaN(expire.getTime()) ? Math.round((expire.getTime() - Date.now()) / 86_400_000) : null
+  return {
+    host: cfg.name,
+    domain: host,
+    ok: result.ok && Boolean(text.trim()),
+    subject: (text.match(/subject=(.+)/) || [])[1] || '',
+    issuer: (text.match(/issuer=(.+)/) || [])[1] || '',
+    notAfter,
+    daysLeft: days,
+    error: result.ok ? '' : cleanStderr(result.stderr),
+  }
+}
+
+
+const FS_DENY = [/^\/$/, /^\/etc$/, /^\/boot/, /^\/dev/, /^\/proc/, /^\/sys/, /^\/bin/, /^\/sbin/, /^\/lib/, /^\/usr$/, /shadow/, /passwd$/, /sudoers/]
+
+function fsSafePath(path) {
+  const p = String(path || '').trim()
+  if (!p.startsWith('/')) throw new Error('path must be absolute')
+  if (FS_DENY.some(rx => rx.test(p))) throw new Error(`refusing to touch ${p}`)
+  return p
+}
+
+/** Directory listing with size and mtime. */
+async function listDir(cfg, path) {
+  const dir = String(path || '/').trim() || '/'
+  const result = await ssh(cfg, `ls -la --time-style=+%Y-%m-%dT%H:%M ${JSON.stringify(dir)} 2>/dev/null`, 20_000)
+  if (!result.ok) {
+    return { host: cfg.name, path: dir, ok: false, entries: [], error: cleanStderr(result.stderr) || 'cannot list directory' }
+  }
+  const entries = String(result.stdout).split('\n').slice(1).map(line => {
+    const m = line.match(/^([dl-])([rwxsStT-]{9})\.?\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(.*)$/)
+    if (!m) return null
+    const name = m[8]
+    if (!name || name === '.' || name === '..') return null
+    return {
+      name,
+      dir: m[1] === 'd',
+      link: m[1] === 'l',
+      size: Number(m[6]),
+      owner: m[4],
+      group: m[5],
+      mtime: m[7],
+      path: dir === '/' ? `/${name}` : `${dir}/${name}`,
+    }
+  }).filter(Boolean).sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name))
+  return { host: cfg.name, path: dir, ok: true, entries, error: '' }
+}
+
+/** Read a file as base64 (bounded). */
+async function downloadFile(cfg, path, limitMb = 8) {
+  const target = fsSafePath(path)
+  const sizeResult = await ssh(cfg, `stat -c%s ${JSON.stringify(target)} 2>/dev/null || echo 0`, 10_000)
+  const size = Number(String(sizeResult.stdout || '0').trim()) || 0
+  if (size > limitMb * 1024 * 1024) throw new Error(`file is ${Math.round(size / 1048576)} MB; the panel downloads at most ${limitMb} MB`)
+  const result = await ssh(cfg, `base64 -w0 ${JSON.stringify(target)} 2>/dev/null || base64 ${JSON.stringify(target)}`, 60_000)
+  if (!result.ok) throw new Error(cleanStderr(result.stderr) || 'cannot read file')
+  return { host: cfg.name, path: target, size, base64: String(result.stdout).replace(/\s+/g, '') }
+}
+
+/** Write a base64 payload, backing up an existing file. */
+async function uploadFile(cfg, path, base64, limitMb = 8) {
+  const target = fsSafePath(path)
+  const size = Math.floor((String(base64).length * 3) / 4)
+  if (size > limitMb * 1024 * 1024) throw new Error(`payload is ${Math.round(size / 1048576)} MB; the panel uploads at most ${limitMb} MB`)
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  const command = [
+    `if [ -f ${JSON.stringify(target)} ]; then cp -a ${JSON.stringify(target)} ${JSON.stringify(target + '.bak.' + stamp)}; fi`,
+    `mkdir -p $(dirname ${JSON.stringify(target)})`,
+    `printf %s ${JSON.stringify(String(base64))} | base64 -d > ${JSON.stringify(target)}`,
+    `echo "SIZE $(stat -c%s ${JSON.stringify(target)})"`,
+  ].join(' && ')
+  const result = await ssh(cfg, command, 90_000)
+  const sizeLine = String(result.stdout || '').match(/SIZE (\d+)/)
+  return { host: cfg.name, path: target, ok: result.ok, bytes: sizeLine ? Number(sizeLine[1]) : null, error: result.ok ? '' : cleanStderr(result.stderr) }
+}
+
+/** mkdir / delete inside a safe path. Delete needs confirm. */
+async function fsAction(cfg, action, path, confirm) {
+  const target = fsSafePath(path)
+  if (action === 'mkdir') {
+    const result = await ssh(cfg, `mkdir -p ${JSON.stringify(target)} && echo OK`, 20_000)
+    return { host: cfg.name, action, path: target, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
+  }
+  if (action === 'delete') {
+    if (confirm !== true) throw new Error('deleting needs confirm=true')
+    const result = await ssh(cfg, `rm -rf ${JSON.stringify(target)} && echo OK`, 30_000)
+    return { host: cfg.name, action, path: target, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
+  }
+  throw new Error(`unknown action ${action}`)
+}
+
+
+/** Per-host connection facts, merged into state.json by patchState. */
+async function loadConnections() {
+  const state = await loadState()
+  return state.connections ?? {}
+}
+
+async function recordConnection(host, ok, ms, error) {
+  const state = await loadState()
+  const previous = state.connections?.[host] ?? {}
+  const connections = {
+    ...(state.connections ?? {}),
+    [host]: {
+      ok,
+      at: new Date().toISOString(),
+      ms,
+      error: ok ? '' : String(error || '').slice(0, 300),
+      failures: ok ? 0 : (previous.failures ?? 0) + 1,
+    },
+  }
+  await patchState({ connections })
+  return connections[host]
+}
+
+/** Wrap ssh() so every call updates the per-host connection record. */
+async function sshTracked(cfg, command, timeoutMs) {
+  const started = Date.now()
+  try {
+    const result = await ssh(cfg, command, timeoutMs)
+    await recordConnection(cfg.name, result.ok, Date.now() - started, result.ok ? '' : cleanStderr(result.stderr))
+    return result
+  } catch (error) {
+    await recordConnection(cfg.name, false, Date.now() - started, String(error?.message || error))
+    throw error
+  }
+}
+
+/** Explicit connection test: one round trip and its latency. */
+async function testConnection(cfg) {
+  const started = Date.now()
+  const result = await ssh(cfg, 'echo ok', 12_000)
+  const ms = Date.now() - started
+  const record = await recordConnection(cfg.name, result.ok, ms, result.ok ? '' : cleanStderr(result.stderr))
+  return { host: cfg.name, alias: cfg.alias || null, ok: result.ok, ms, error: record.error, auth: await authKind(cfg) }
+}
+
+async function authKind(cfg) {
+  const secrets = await loadSecrets()
+  return secrets[cfg.name]?.password ? 'password' : 'key'
+}
+
+/** Append this machine's public key to the host's authorized_keys. */
+async function installKey(cfg) {
+  const pubPath = join(homedir(), '.ssh', 'id_ed25519.pub')
+  let pub
+  try {
+    pub = (await readFile(pubPath, 'utf8')).trim()
+  } catch {
+    throw new Error('no ~/.ssh/id_ed25519.pub on this machine; create one with ssh-keygen first')
+  }
+  if (!pub.startsWith('ssh-')) throw new Error('public key file does not look like an SSH key')
+  const command = [
+    'mkdir -p ~/.ssh && chmod 700 ~/.ssh',
+    `grep -qxF ${JSON.stringify(pub)} ~/.ssh/authorized_keys 2>/dev/null || echo ${JSON.stringify(pub)} >> ~/.ssh/authorized_keys`,
+    'chmod 600 ~/.ssh/authorized_keys',
+    'grep -c . ~/.ssh/authorized_keys',
+  ].join(' && ')
+  const result = await ssh(cfg, command, 20_000)
+  return { host: cfg.name, ok: result.ok, keys: Number(String(result.stdout || '').trim().split('\n').pop()) || null, error: result.ok ? '' : cleanStderr(result.stderr) }
+}
+
+
+/* ---------- interactive SSH terminal (PTY) ---------- */
+
+const termSessions = new Map()
+let termSeq = 0
+
+function termSsh2() {
+  const ssh2 = loadSsh2()
+  if (!ssh2) throw new Error('ssh2 is not available in this profile; install it to use the terminal')
+  return ssh2
+}
+
+async function openTerminal(cfg, cols = 120, rows = 30) {
+  const secrets = await loadSecrets()
+  const secret = secrets[cfg.name]
+  const id = `t${++termSeq}-${Date.now()}`
+  const session = { id, host: cfg.name, buffer: '', seq: 0, closed: false, conn: null, stream: null, child: null, args: [] }
+  const size = { cols: Math.max(40, Number(cols) || 120), rows: Math.max(10, Number(rows) || 30) }
+
+  const args = [
+    '-tt',
+    '-o', 'BatchMode=yes',
+    '-o', 'ConnectTimeout=8',
+    '-o', 'StrictHostKeyChecking=accept-new',
+    '-o', 'ServerAliveInterval=15',
+    '-o', 'ServerAliveCountMax=3',
+  ]
+  if (cfg.port) args.push('-p', String(cfg.port))
+  if (cfg.key) args.push('-i', cfg.key)
+  args.push(`${cfg.user ? cfg.user + '@' : ''}${cfg.host}`)
+
+  if (!secret?.password) {
+    // Key / agent authentication: a real PTY comes from ssh -tt through pipes.
+    const child = spawn('ssh', args, { env: { ...process.env, TERM: 'xterm-256color' } })
+    session.child = child
+    child.stdout.on('data', (chunk) => {
+      session.buffer += chunk.toString('utf8')
+      session.seq += 1
+      if (session.buffer.length > 200_000) session.buffer = session.buffer.slice(-120_000)
+    })
+    child.stderr.on('data', (chunk) => { session.buffer += chunk.toString('utf8') })
+    child.on('close', () => { session.closed = true })
+    child.on('error', () => { session.closed = true })
+    termSessions.set(id, session)
+    return { id, host: cfg.name, seq: session.seq, transport: 'key' }
+  }
+
+  const ssh2 = termSsh2()
+  await new Promise((resolve, reject) => {
+    const conn = new ssh2.Client()
+    session.conn = conn
+    const timer = setTimeout(() => reject(new Error('terminal connect timeout')), 15_000)
+    conn.on('ready', () => {
+      clearTimeout(timer)
+      conn.shell({ term: 'xterm-256color', ...size }, (error, stream) => {
+        if (error) return reject(error)
+        session.stream = stream
+        stream.on('data', (chunk) => {
+          session.buffer += chunk.toString('utf8')
+          session.seq += 1
+          if (session.buffer.length > 200_000) session.buffer = session.buffer.slice(-120_000)
+        })
+        stream.stderr.on('data', (chunk) => { session.buffer += chunk.toString('utf8') })
+        stream.on('close', () => { session.closed = true; try { conn.end() } catch {} })
+        resolve()
+      })
+    })
+    conn.on('error', (error) => { clearTimeout(timer); reject(error) })
+    conn.connect({
+      host: cfg.host,
+      port: Number(cfg.port || 22),
+      username: cfg.user || process.env.USER,
+      password: Buffer.from(secret.password, 'base64').toString('utf8'),
+      readyTimeout: 15_000,
+      keepaliveInterval: 15_000,
+    })
+  })
+
+  termSessions.set(id, session)
+  return { id, host: cfg.name, seq: session.seq, transport: 'password' }
+}
+
+function terminalPoll(id, since = 0) {
+  const session = termSessions.get(id)
+  if (!session) return { error: 'session not found', closed: true }
+  const offset = Math.max(0, Math.min(Number(since) || 0, session.buffer.length))
+  return {
+    data: session.buffer.slice(offset),
+    offset: session.buffer.length,
+    seq: session.seq,
+    closed: session.closed,
+  }
+}
+
+function terminalInput(id, data) {
+  const session = termSessions.get(id)
+  if (!session) throw new Error('terminal session is not open')
+  if (session.child) session.child.stdin.write(String(data))
+  else if (session.stream) session.stream.write(String(data))
+  else throw new Error('terminal session is not open')
+  return { ok: true }
+}
+
+function terminalResize(id, cols, rows) {
+  const session = termSessions.get(id)
+  if (!session) throw new Error('terminal session is not open')
+  if (session.stream) session.stream.setWindow(Math.max(20, Number(rows) || 30), Math.max(40, Number(cols) || 120))
+  return { ok: true }
+}
+
+function terminalClose(id) {
+  const session = termSessions.get(id)
+  if (session) {
+    try { session.stream?.end() } catch {}
+    try { session.conn?.end() } catch {}
+    try { session.child?.kill() } catch {}
+    termSessions.delete(id)
+  }
+  return { ok: true }
+}
+
+export const __terminal = { openTerminal, terminalPoll, terminalInput, terminalResize, terminalClose }
+
+
+/** Ask the harness model to turn a plain-language intent into one shell command. */
+async function aiCommand(cfg, intent) {
+  const ask = String(intent || '').trim()
+  if (!ask) throw new Error('intent is required')
+
+  const prompt = [
+    'You are a Linux operations assistant embedded in a terminal panel.',
+    `Host: ${cfg.alias || cfg.name} (${cfg.user || 'root'}@${cfg.host}, port ${cfg.port || 22})`,
+    `User said: ${ask}`,
+    'Reply with ONE JSON object and nothing else, using this shape:',
+    '{"command":"<one shell command>","explanation":"<one short Chinese sentence>","dangerous":true|false}',
+    'Rules:',
+    '- Always provide a command, even for a question: the command must obtain the answer (e.g. systemctl is-active mysqld).',
+    '- The command must be a single line, no markdown, no leading $.',
+    '- explanation: what the command does or what to look for, in Chinese, at most 40 characters.',
+    '- dangerous: true when the command changes state (restart/stop/delete/write/install).',
+    '- Never invent data; if the answer needs the server, the command gets it.',
+  ].join('\n')
+
+  const { text, model: usedModel } = await llmText(prompt, 800)
+
+  const cleaned = text.replace(/```[a-z]*\n?/gi, '').trim()
+  let parsed = null
+  const jsonStart = cleaned.indexOf('{')
+  const jsonEnd = cleaned.lastIndexOf('}')
+  if (jsonStart >= 0 && jsonEnd > jsonStart) {
+    try { parsed = JSON.parse(cleaned.slice(jsonStart, jsonEnd + 1)) } catch { parsed = null }
+  }
+
+  const fallbackLine = cleaned.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('{')).sort((a, b) => b.length - a.length)[0] || ''
+  const command = String(parsed?.command ?? fallbackLine ?? '').trim().replace(/^\$\s*/, '')
+  const explanation = String(parsed?.explanation ?? '').trim()
+  if (!command) throw new Error(`模型没有给出命令（finish=${finish || '无'} chunks=${chunks} 文本长度=${cleaned.length} 失败=${failure || '无'}）`)
+
+  const dangerous = parsed?.dangerous === true || looksDangerous(command)
+    || /\b(systemctl|service)\s+(restart|stop|start|reload|disable|enable)|\bkill(all)?\b|\breboot\b|\bshutdown\b|rm\s+-rf|DROP\s+DATABASE|>\s*\/etc\/|chmod\s+-R|chown\s+-R/i.test(command)
+  return { host: cfg.name, intent: ask, command, explanation, dangerous, model: usedModel }
+}
+
+
+
+/** Ask the harness model to turn a plain-language intent into one shell command. */
+
+/** Resolve which provider/model the ops AI uses (config override, else DSH default). */
+async function aiSelection() {
+  const config = await loadConfig()
+  if (config.aiEnabled === false) throw new Error('AI 已在「设置 → AI 模型」里关闭')
+  const ctx = hostCtx
+  if (!ctx) throw new Error('AI is not available in this context')
+  const llm = typeof ctx.get === 'function' ? (ctx.get('llm') ?? ctx.llm) : ctx.llm
+  if (!llm || typeof llm.stream !== 'function') throw new Error('the harness has no LLM service available')
+  if (config.aiProvider && config.aiModel) {
+    return { llm, provider: config.aiProvider, model: config.aiModel, source: 'config' }
+  }
+  const defaults = typeof ctx.get === 'function' ? (ctx.get('agentDefaultModel') ?? ctx.agentDefaultModel) : ctx.agentDefaultModel
+  const selection = defaults?.currentSelection?.()
+  if (!selection?.provider || !selection?.model) throw new Error('no default model selected')
+  return { llm, provider: selection.provider, model: selection.model, source: 'default' }
+}
+
+/** One plain text completion through the selected model. */
+async function llmText(prompt, maxTokens = 800) {
+  const { llm, provider, model } = await aiSelection()
+  let text = ''
+  for await (const chunk of llm.stream({
+    provider,
+    model,
+    maxTokens,
+    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+  })) {
+    if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+  }
+  return { text: text.trim(), model: `${provider}/${model}` }
+}
+
+function parseJsonReply(text) {
+  const cleaned = String(text || '').replace(/```[a-z]*\n?/gi, '').trim()
+  const start = cleaned.indexOf('{')
+  const end = cleaned.lastIndexOf('}')
+  if (start < 0 || end <= start) return null
+  try { return JSON.parse(cleaned.slice(start, end + 1)) } catch { return null }
+}
+
+/**
+ * Agentic ops question: the model may run read-only commands itself, then
+ * answer in plain language. State-changing commands are returned for the user
+ * to confirm instead of being executed.
+ */
+async function askAboutHost(cfg, question, maxRounds = 4) {
+  const ask = String(question || '').trim()
+  if (!ask) throw new Error('question is required')
+  const transcript = []
+  let model = ''
+
+  for (let round = 0; round < maxRounds; round += 1) {
+    const history = transcript.length === 0
+      ? '(no commands run yet)'
+      : transcript.map((row, index) => `#${index + 1} $ ${row.command}\nexit=${row.code}\n${row.output}`).join('\n\n')
+    const prompt = [
+      'You are a Linux ops assistant talking to a non-technical user.',
+      `Host: ${cfg.alias || cfg.name} (${cfg.user || 'root'}@${cfg.host}:${cfg.port || 22})`,
+      `User question: ${ask}`,
+      'You may run read-only commands to find the answer.',
+      'Reply with ONE JSON object, nothing else:',
+      '{"action":"run","command":"<one read-only shell command>","why":"<short reason>"}',
+      'or',
+      '{"action":"answer","text":"<answer in Chinese, at most 80 characters, no markdown>"}',
+      'Rules:',
+      '- Prefer read-only commands (df, free, systemctl status/is-active, ps, ss, tail, grep, docker ps, du).',
+      '- Never run commands that change state (restart/stop/delete/write/install); if the fix needs one, answer with what to do instead.',
+      '- Keep the command single-line, no sudo, no pipes into files.',
+      '- After at most 3 commands you must answer.',
+      `Commands run so far:\n${history}`,
+    ].join('\n')
+
+    const { text, model: usedModel } = await llmText(prompt, 600)
+    model = usedModel || model
+    if (!text.trim()) {
+      const fallback = await llmText(`用中文简短回答这个问题（不超过 80 字，不要 markdown）：${ask}\n已知信息：\n${history}`, 300)
+      return { host: cfg.name, question: ask, answer: fallback.text || '（这次没有查出来，换个问法试试）', transcript, rounds: round + 1, model }
+    }
+    const reply = parseJsonReply(text)
+    if (!reply) return { host: cfg.name, question: ask, answer: text || '（模型没有返回内容）', transcript, rounds: round + 1, model }
+
+    if (reply.action === 'answer') {
+      return { host: cfg.name, question: ask, answer: String(reply.text || '').slice(0, 400), transcript, rounds: round + 1, model }
+    }
+
+    if (reply.action === 'run') {
+      const command = String(reply.command || '').trim()
+      if (!command) continue
+      const dangerous = looksDangerous(command)
+        || /\b(systemctl|service)\s+(restart|stop|start|reload|disable|enable)|\bkill(all)?\b|\breboot\b|\bshutdown\b|rm\s+-rf|>\s*\/etc\//i.test(command)
+      if (dangerous) {
+        return {
+          host: cfg.name,
+          question: ask,
+          answer: '这一步需要改动服务器，我没有自动执行。确认后可以点下面的按钮，或去终端手动执行。',
+          needsConfirm: command,
+          transcript,
+          rounds: round + 1,
+          model,
+        }
+      }
+      const result = await ssh(cfg, command, 25_000)
+      transcript.push({
+        command,
+        code: result.code,
+        ok: result.ok,
+        output: clip(`${result.stdout || ''}${result.stderr ? '\n' + cleanStderr(result.stderr) : ''}`.trim(), 1_500),
+      })
+      continue
+    }
+
+    return { host: cfg.name, question: ask, answer: '（模型返回了无法识别的动作）', transcript, rounds: round + 1, model }
+  }
+
+  return { host: cfg.name, question: ask, answer: '（这次没能得出结论，可以换个问法）', transcript, rounds: maxRounds, model }
+}
+
+
+/** Providers and their models, as the harness LLM service reports them. */
+async function collectModels(llm) {
+  if (!llm || typeof llm.listProviders !== 'function') return []
+  const providers = []
+  for (const provider of llm.listProviders()) {
+    let models = []
+    try {
+      const listed = await llm.listModels(provider.id)
+      models = (listed || []).map(model => ({ id: model.id, name: model.name ?? model.id }))
+    } catch { models = [] }
+    providers.push({ id: provider.id, name: provider.name ?? provider.id, models })
+  }
+  return providers
+}
+
+
+/* ---------- service monitors (heartbeat / port / process / unit) ---------- */
+
+function monitorsFile() { return join(kitDir(), 'monitors.json') }
+
+async function loadMonitors() {
+  try {
+    const data = JSON.parse(await readFile(monitorsFile(), 'utf8'))
+    return data && typeof data === 'object' ? data : {}
+  } catch {
+    return {}
+  }
+}
+
+async function saveMonitors(all) {
+  await mkdir(kitDir(), { recursive: true })
+  await writeFile(monitorsFile(), JSON.stringify(all, null, 2) + '\n', 'utf8')
+}
+
+/** Run one check on a host; returns ok, latency and a short detail. */
+async function runMonitor(cfg, monitor) {
+  const started = Date.now()
+  const type = String(monitor.type || '')
+  const target = String(monitor.target || '').trim()
+  let command
+  if (type === 'http') {
+    command = `curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 8 ${JSON.stringify(target)} 2>/dev/null || echo "000 0"`
+  } else if (type === 'port') {
+    const [host, port] = target.split(':')
+    if (!host || !port) throw new Error('port monitor needs host:port')
+    command = `timeout 4 bash -c '</dev/tcp/${host.replace(/[^A-Za-z0-9.-]/g, '')}/${Number(port)}' 2>/dev/null && echo OPEN || echo CLOSED`
+  } else if (type === 'process') {
+    command = `pgrep -f ${JSON.stringify(target)} >/dev/null 2>&1 && echo RUNNING || echo STOPPED`
+  } else if (type === 'service') {
+    command = `systemctl is-active ${target.replace(/[^A-Za-z0-9@._-]/g, '')} 2>/dev/null || true`
+  } else if (type === 'script') {
+    const language = ['shell', 'python', 'js'].includes(monitor.language) ? monitor.language : 'shell'
+    const interpreter = language === 'python' ? 'python3' : language === 'js' ? 'node' : 'bash'
+    const encoded = Buffer.from(String(monitor.script || ''), 'utf8').toString('base64')
+    command = `f=$(mktemp); printf %s ${JSON.stringify(encoded)} | base64 -d > "$f"; ${interpreter} "$f"; rc=$?; rm -f "$f"; exit $rc`
+  } else {
+    throw new Error(`unknown monitor type ${type}`)
+  }
+
+  const result = await ssh(cfg, command, 15_000)
+  const ms = Date.now() - started
+  const out = String(result.stdout || '').trim()
+  let ok = false
+  let detail = out
+  if (type === 'http') {
+    const [code, time] = out.split(/\s+/)
+    ok = Number(code) >= 200 && Number(code) < 400
+    detail = `HTTP ${code}${time ? ` · ${Math.round(Number(time) * 1000)}ms` : ''}`
+  } else if (type === 'port') {
+    ok = /OPEN/.test(out)
+    detail = ok ? '端口开放' : '端口不通'
+  } else if (type === 'process') {
+    ok = /RUNNING/.test(out)
+    detail = ok ? '进程存在' : '进程不存在'
+  } else if (type === 'service') {
+    ok = out === 'active'
+    detail = out || 'unknown'
+  } else if (type === 'script') {
+    ok = result.code === 0
+    detail = ok ? (out.split('\n').filter(Boolean).pop() || '脚本返回 0').slice(0, 120) : `exit ${result.code}${out ? ' · ' + out.split('\n').filter(Boolean).pop().slice(0, 80) : ''}`
+  }
+  return { at: new Date().toISOString(), ok, ms, detail, code: result.code }
+}
+
+/** Run every monitor of every host that is due, and record alerts on change. */
+let monitorPassRunning = false
+
+async function runMonitorPass(force = false) {
+  if (monitorPassRunning) return { ran: 0, changed: [] }
+  if (!force && !(await acquireLock('.monitor-pass.lock', 4 * 60_000))) return { ran: 0, changed: [] }
+  monitorPassRunning = true
+  try {
+  const all = await loadMonitors()
+  const hostsList = (await loadHosts()).hosts
+  const state = await loadState()
+  const lastRun = state.monitorLastRun ?? {}
+  const changed = []
+  let ran = 0
+
+  for (const cfg of hostsList) {
+    const list = all[cfg.name] || []
+    if (list.length === 0) continue
+    for (const monitor of list) {
+      const interval = Math.max(1, Number(monitor.intervalMinutes) || 5) * 60_000
+      const previous = lastRun[monitor.id] ?? 0
+      if (!force && Date.now() - previous < interval) continue
+      let result
+      try {
+        result = await runMonitor(cfg, monitor)
+      } catch (error) {
+        result = { at: new Date().toISOString(), ok: false, ms: 0, detail: String(error?.message || error), code: 1 }
+      }
+      lastRun[monitor.id] = Date.now()
+      ran += 1
+      monitor.last = result
+      const wasOk = monitor.lastOk
+      monitor.lastOk = result.ok
+      if (result.ok !== wasOk && wasOk !== undefined) {
+        changed.push({
+          at: result.at,
+          level: result.ok ? 'info' : 'critical',
+          kind: 'monitor',
+          host: cfg.name,
+          message: `${monitor.type} ${monitor.target} ${result.ok ? '恢复正常' : '检查失败'}（${result.detail}）`,
+        })
+      } else if (result.ok === false && wasOk === false) {
+        const recent = (await loadAlerts()).find(entry =>
+          entry.host === cfg.name && entry.message === `${monitor.type} ${monitor.target} 仍然失败（${result.detail}）`
+          && Date.now() - new Date(entry.at || 0).getTime() < 30 * 60_000)
+        if (recent) { monitor.last = result; continue }
+        changed.push({
+          at: result.at,
+          level: 'warning',
+          kind: 'monitor',
+          host: cfg.name,
+          message: `${monitor.type} ${monitor.target} 仍然失败（${result.detail}）`,
+        })
+      }
+    }
+  }
+
+  if (ran > 0) {
+    await saveMonitors(all)
+    await patchState({ monitorLastRun: lastRun })
+    if (changed.length) await appendAlerts(changed)
+  }
+  return { ran, changed }
+  } finally {
+    monitorPassRunning = false
+    if (!force) await releaseLock('.monitor-pass.lock')
+  }
+}
+
+
+/* ---------- backups, health, certificates, cron, file history, deploy ---------- */
+
+const q = (value) => JSON.stringify(String(value ?? ''))
+
+async function loadJsonFile(name, fallback) {
+  try {
+    const data = JSON.parse(await readFile(join(kitDir(), name), 'utf8'))
+    return data && typeof data === 'object' ? data : fallback
+  } catch {
+    return fallback
+  }
+}
+
+async function saveJsonFile(name, value) {
+  await mkdir(kitDir(), { recursive: true })
+  await writeFile(join(kitDir(), name), JSON.stringify(value, null, 2) + '\n', 'utf8')
+}
+
+/* ---- backups ---- */
+
+async function runBackup(cfg, job) {
+  const dir = String(job.dir || '/home/backup').replace(/\/+$/, '')
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  const keep = Math.max(1, Math.min(Number(job.keep) || 7, 90))
+  const started = Date.now()
+  let file
+  let command
+
+  if (job.type === 'mysql') {
+    const database = String(job.database || '').trim()
+    const user = String(job.user || 'root').trim()
+    const password = String(job.password || '')
+    const scope = database ? `--databases ${q(database)}` : '--all-databases'
+    file = `${dir}/mysql-${database || 'all'}-${stamp}.sql.gz`
+    command = [
+      `mkdir -p ${q(dir)}`,
+      `MYSQL_PWD=${q(password)} mysqldump -u${q(user)} ${scope} --single-transaction --quick --routines 2>/tmp/.ops-bk.err | gzip > ${q(file)}`,
+      `rc=${'$'}{PIPESTATUS[0]}`,
+      `if [ ${'"'}${'$'}rc${'"'} -ne 0 ]; then cat /tmp/.ops-bk.err; rm -f ${q(file)}; exit ${'$'}rc; fi`,
+      `stat -c %s ${q(file)} 2>/dev/null || wc -c < ${q(file)}`,
+    ].join('\n')
+  } else {
+    const raw = String(job.path || '').replace(/\/+$/, '')
+    if (!raw || raw === '/') {
+      file = `${dir}/rootfs-${stamp}.tar.gz`
+      command = `mkdir -p ${q(dir)} && tar --exclude=proc --exclude=sys --exclude=dev --exclude=run --exclude=tmp -czf ${q(file)} / 2>/dev/null; stat -c %s ${q(file)}`
+    } else {
+      const base = raw.split('/').pop()
+      const parent = raw.split('/').slice(0, -1).join('/') || '/'
+      file = `${dir}/dir-${base}-${stamp}.tar.gz`
+      command = `mkdir -p ${q(dir)} && tar --exclude='*.log' --exclude='logs' --exclude='*.tmp' -czf ${q(file)} -C ${q(parent)} ${q(base)} 2>/dev/null; stat -c %s ${q(file)}`
+    }
+  }
+
+  const result = await ssh(cfg, command, 20 * 60_000)
+  const size = Number(String(result.stdout || '').trim().split('\n').pop()) || 0
+  const record = {
+    id: `b${Date.now().toString(36)}`,
+    host: cfg.name,
+    type: job.type === 'mysql' ? 'mysql' : 'dir',
+    target: job.type === 'mysql' ? (job.database || 'all') : (job.path || '/'),
+    file,
+    size,
+    keep,
+    at: new Date().toISOString(),
+    ms: Date.now() - started,
+    ok: result.ok && size > 0,
+    error: result.ok ? '' : cleanStderr(result.stderr).slice(0, 400),
+  }
+
+  const all = await loadJsonFile('backups.json', {})
+  const list = [record, ...(all[cfg.name] || [])].slice(0, 200)
+  all[cfg.name] = list
+  await saveJsonFile('backups.json', all)
+
+  if (record.ok) {
+    const expired = list.filter(item => item.ok && !item.removed && item.type === record.type && item.target === record.target).slice(keep)
+    if (expired.length) {
+      await ssh(cfg, expired.map(item => `rm -f ${q(item.file)}`).join('; '), 60_000)
+      for (const item of expired) { item.removed = true; item.error = '已按保留策略清理' }
+      await saveJsonFile('backups.json', all)
+      record.rotated = expired.length
+    }
+  }
+  return record
+}
+
+async function restoreBackup(cfg, id) {
+  const all = await loadJsonFile('backups.json', {})
+  const record = (all[cfg.name] || []).find(item => item.id === id)
+  if (!record) throw new Error('备份记录不存在')
+  if (!record.ok) throw new Error('这条备份本身失败了，不能恢复')
+  let command
+  if (record.type === 'mysql') {
+    const scope = record.target === 'all' ? '' : q(record.target)
+    command = `gunzip -c ${q(record.file)} | MYSQL_PWD=${q('')} mysql ${scope ? '--database=' + scope : ''} 2>&1 | tail -5`
+  } else {
+    const parent = record.file.replace(/\/[^/]+$/, '')
+    command = `tar -tzf ${q(record.file)} >/dev/null 2>&1 || { echo '备份文件损坏'; exit 1; }; tar -xzf ${q(record.file)} -C / 2>&1 | tail -3`
+  }
+  const result = await ssh(cfg, command, 20 * 60_000)
+  record.restoredAt = new Date().toISOString()
+  record.restoreOk = result.ok
+  await saveJsonFile('backups.json', all)
+  return { id, ok: result.ok, output: clip(`${result.stdout || ''}${cleanStderr(result.stderr)}`, 800) }
+}
+
+/* ---- health score ---- */
+
+const HEALTH_CHECKS = [
+  { id: 'disk', weight: 22, label: '磁盘空间' },
+  { id: 'mem', weight: 16, label: '内存' },
+  { id: 'swap', weight: 8, label: '交换区' },
+  { id: 'units', weight: 14, label: '系统服务' },
+  { id: 'cert', weight: 12, label: '证书' },
+  { id: 'backup', weight: 14, label: '备份' },
+  { id: 'monitor', weight: 8, label: '服务监控' },
+  { id: 'ssh', weight: 6, label: '登录安全' },
+]
+
+async function computeHealth(cfg) {
+  const sample = await sampleMetrics(cfg)
+  const issues = []
+  let score = 100
+  const detail = {}
+
+  const disk = Number(sample.disk ?? 0)
+  detail.disk = disk
+  if (disk >= 95) { score -= 22; issues.push({ id: 'disk', level: 'critical', text: `磁盘只剩 ${(100 - disk).toFixed(1)}%，随时会写满`, action: 'cleanup' }) }
+  else if (disk >= 85) { score -= 12; issues.push({ id: 'disk', level: 'warning', text: `磁盘已用 ${disk}%，建议清理`, action: 'cleanup' }) }
+
+  const mem = Number(sample.mem ?? 0)
+  detail.mem = mem
+  if (mem >= 95) { score -= 16; issues.push({ id: 'mem', level: 'critical', text: `内存已用 ${mem}%，进程可能被杀`, action: 'ps' }) }
+  else if (mem >= 88) { score -= 8; issues.push({ id: 'mem', level: 'warning', text: `内存已用 ${mem}%`, action: 'ps' }) }
+
+  const swap = Number(sample.swap ?? 0)
+  detail.swap = swap
+  if (swap >= 70) { score -= 6; issues.push({ id: 'swap', level: 'warning', text: `交换区已用 ${swap}%，说明内存吃紧`, action: 'ps' }) }
+
+  const units = await ssh(cfg, "systemctl list-units --state=failed --no-legend --no-pager 2>/dev/null | awk '{print $2}' | head -20; true", 20_000)
+  const failed = String(units.stdout || '').split('\n').map(line => line.trim()).filter(Boolean)
+  detail.failedUnits = failed
+  if (failed.length) { score -= Math.min(14, failed.length * 6); issues.push({ id: 'units', level: 'critical', text: `${failed.length} 个服务启动失败：${failed.slice(0, 3).join('、')}`, action: 'units' }) }
+
+  const certs = await scanCerts(cfg).catch(() => [])
+  detail.certs = certs
+  const soonest = certs.filter(item => typeof item.days === 'number').sort((a, b) => a.days - b.days)[0]
+  if (soonest) {
+    if (soonest.days <= 3) { score -= 12; issues.push({ id: 'cert', level: 'critical', text: `${soonest.domain} 证书 ${soonest.days} 天后过期`, action: 'cert' }) }
+    else if (soonest.days <= 14) { score -= 6; issues.push({ id: 'cert', level: 'warning', text: `${soonest.domain} 证书 ${soonest.days} 天后过期`, action: 'cert' }) }
+  }
+
+  const backups = (await loadJsonFile('backups.json', {}))[cfg.name] || []
+  const okBackups = backups.filter(item => item.ok && !item.removed)
+  const newest = okBackups[0]
+  detail.lastBackup = newest ? newest.at : null
+  if (!newest) { score -= 14; issues.push({ id: 'backup', level: 'critical', text: '还没有任何备份，服务器坏了数据找不回来', action: 'backup' }) }
+  else {
+    const days = (Date.now() - new Date(newest.at).getTime()) / 86_400_000
+    if (days > 3) { score -= 10; issues.push({ id: 'backup', level: 'warning', text: `上次备份是 ${Math.floor(days)} 天前`, action: 'backup' }) }
+  }
+
+  const monitors = (await loadMonitors())[cfg.name] || []
+  const failing = monitors.filter(item => item.lastOk === false)
+  detail.monitors = { total: monitors.length, failing: failing.length }
+  if (failing.length) { score -= Math.min(8, failing.length * 4); issues.push({ id: 'monitor', level: 'critical', text: `${failing.length} 个监控项检查失败：${failing.slice(0, 2).map(item => item.label || item.target).join('、')}`, action: 'monitor' }) }
+
+  const sshd = await ssh(cfg, "sshd -T 2>/dev/null | grep -E '^(permitrootlogin|passwordauthentication)' ; true", 15_000)
+  const sshText = String(sshd.stdout || '')
+  detail.ssh = sshText.trim()
+  if (/permitrootlogin yes/i.test(sshText)) issues.push({ id: 'ssh', level: 'info', text: '允许 root 直接登录，建议改密钥登录', action: 'cert-more' })
+
+  score = Math.max(0, Math.min(100, score))
+  const level = score >= 90 ? 'ok' : score >= 70 ? 'warn' : 'bad'
+  return {
+    host: cfg.name,
+    score,
+    level,
+    sample,
+    issues: issues.sort((a, b) => (a.level === 'critical' ? 0 : 1) - (b.level === 'critical' ? 0 : 1)),
+    detail,
+  }
+}
+
+/* ---- certificates ---- */
+
+async function scanCerts(cfg) {
+  const discovered = await ssh(cfg, "nginx -T 2>/dev/null | grep -oP 'server_name\\s+\\K[^;]+' | tr ' ' '\\n' | grep -v '_' | sort -u | head -20; true", 20_000)
+  const domains = String(discovered.stdout || '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line && !line.includes('localhost'))
+  const unique = [...new Set(domains)].slice(0, 12)
+  if (unique.length === 0) return []
+  const command = unique.map(domain => {
+    return `echo "==${domain}"; echo | timeout 8 openssl s_client -servername ${q(domain)} -connect ${q(domain)}:443 2>/dev/null | openssl x509 -noout -enddate -subject 2>/dev/null || echo "NO_CERT"`
+  }).join('; ')
+  const result = await ssh(cfg, command, 60_000)
+  const out = String(result.stdout || '')
+  const certs = []
+  for (const chunk of out.split('==').slice(1)) {
+    const [domain, ...rest] = chunk.split('\n')
+    const body = rest.join('\n')
+    const match = body.match(/notAfter=(.+)/)
+    if (!match) { certs.push({ domain: domain.trim(), days: null, error: 'no certificate' }); continue }
+    const expiry = new Date(match[1])
+    const days = Math.round((expiry.getTime() - Date.now()) / 86_400_000)
+    const subject = (body.match(/subject=(.+)/) || [])[1] || ''
+    certs.push({ domain: domain.trim(), subject: subject.trim(), expiresAt: expiry.toISOString(), days, ok: days > 14 })
+  }
+  return certs
+}
+
+async function renewCerts(cfg, dryRun = true) {
+  const command = dryRun ? 'certbot renew --dry-run 2>&1 | tail -25' : 'certbot renew 2>&1 | tail -25'
+  const result = await ssh(cfg, command, 10 * 60_000)
+  return { ok: result.ok, dryRun, output: clip(`${result.stdout || ''}${cleanStderr(result.stderr)}`, 1500) }
+}
+
+/* ---- cron ---- */
+
+async function listCron(cfg) {
+  const result = await ssh(cfg, 'crontab -l 2>/dev/null || true', 20_000)
+  const lines = String(result.stdout || '').split('\n')
+  const jobs = []
+  lines.forEach((line, index) => {
+    const text = line.trim()
+    if (!text || text.startsWith('#')) return
+    const parts = text.split(/\s+/)
+    if (parts.length < 6) return
+    jobs.push({ index, schedule: parts.slice(0, 5).join(' '), command: parts.slice(5).join(' '), raw: text })
+  })
+  return jobs
+}
+
+async function writeCron(cfg, lines) {
+  const encoded = Buffer.from(lines.join('\n') + '\n', 'utf8').toString('base64')
+  const result = await ssh(cfg, `printf %s ${q(encoded)} | base64 -d | crontab - && crontab -l | wc -l`, 30_000)
+  return { ok: result.ok, count: Number(String(result.stdout || '').trim()) || 0, error: result.ok ? '' : cleanStderr(result.stderr) }
+}
+
+async function addCron(cfg, job) {
+  const current = await ssh(cfg, 'crontab -l 2>/dev/null || true', 20_000)
+  const lines = String(current.stdout || '').split('\n').filter(line => line.trim())
+  const schedule = [job.minute ?? '0', job.hour ?? '3', job.day ?? '*', job.month ?? '*', job.weekday ?? '*'].join(' ')
+  const line = `${schedule} ${String(job.command || '').trim()}`
+  if (!job.command) throw new Error('command is required')
+  return writeCron(cfg, [...lines, line])
+}
+
+async function removeCron(cfg, index) {
+  const current = await ssh(cfg, 'crontab -l 2>/dev/null || true', 20_000)
+  const lines = String(current.stdout || '').split('\n')
+  lines.splice(Number(index), 1)
+  return writeCron(cfg, lines.filter(line => line.trim()))
+}
+
+/* ---- config history ---- */
+
+async function fileHistory(cfg, path) {
+  const dir = path.replace(/\/[^/]+$/, '') || '/'
+  const base = path.split('/').pop()
+  const command = `find ${q(dir)} -maxdepth 1 -name ${q(base + '.bak.*')} -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2- | head -20; true`
+  const result = await ssh(cfg, command, 20_000)
+  return String(result.stdout || '').split('\n').map(line => line.trim()).filter(Boolean)
+}
+
+async function fileDiff(cfg, path, backup) {
+  const result = await ssh(cfg, `diff -u ${q(backup)} ${q(path)} | head -200; true`, 30_000)
+  return { diff: String(result.stdout || '') }
+}
+
+async function fileRestore(cfg, path, backup) {
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  const result = await ssh(cfg, `cp -p ${q(path)} ${q(path + '.bak.' + stamp)} 2>/dev/null; cp -p ${q(backup)} ${q(path)} && echo restored`, 30_000)
+  return { ok: result.ok && /restored/.test(String(result.stdout || '')), output: clip(`${result.stdout || ''}${cleanStderr(result.stderr)}`, 500) }
+}
+
+/* ---- deploy ---- */
+
+async function runDeploy(cfg, job) {
+  const dir = String(job.dir || '').trim()
+  if (!dir) throw new Error('dir is required')
+  const steps = []
+  const run = async (label, command, timeoutMs = 10 * 60_000) => {
+    const result = await ssh(cfg, `cd ${q(dir)} && ${command}`, timeoutMs)
+    steps.push({ label, ok: result.ok, output: clip(`${result.stdout || ''}${cleanStderr(result.stderr)}`, 900) })
+    return result.ok
+  }
+  const previous = await ssh(cfg, `cd ${q(dir)} && git rev-parse --short HEAD 2>/dev/null || true`, 20_000)
+  const previousRev = String(previous.stdout || '').trim()
+
+  if (job.repo) {
+    if (!(await run('拉取代码', `git fetch --all -q && git reset --hard ${q(job.branch || 'origin/main')} -q && git log -1 --oneline`))) {
+      return { ok: false, steps, error: '拉取代码失败' }
+    }
+  }
+  if (job.build) {
+    if (!(await run('构建', job.build))) return { ok: false, steps, error: '构建失败，未重启服务' }
+  }
+  if (job.restart) {
+    if (!(await run('重启服务', job.restart, 120_000))) return { ok: false, steps, error: '重启失败' }
+  }
+  if (job.health) {
+    await new Promise(resolve => setTimeout(resolve, 3000))
+    const health = await ssh(cfg, `curl -s -o /dev/null -w '%{http_code}' --max-time 10 ${q(job.health)} || echo 000`, 30_000)
+    const code = String(health.stdout || '').trim()
+    steps.push({ label: '健康检查', ok: Number(code) >= 200 && Number(code) < 400, output: `HTTP ${code}` })
+    if (!(Number(code) >= 200 && Number(code) < 400)) {
+      if (job.rollback !== false && previousRev) {
+        await run('回滚', `git reset --hard ${q(previousRev)} -q && (${job.restart || 'true'})`, 180_000)
+      }
+      return { ok: false, steps, error: `健康检查失败（HTTP ${code}）`, rolledBack: Boolean(previousRev) }
+    }
+  }
+  return { ok: true, steps, previousRev }
+}
+
+
+/** Emit certificate-expiry alerts at 14/7/3 days, once per threshold per domain. */
+async function checkCertAlerts() {
+  const state = await loadState()
+  if (state.certLastRun && Date.now() - state.certLastRun < 20 * 60 * 60_000) return { skipped: true }
+  const hostsList = (await loadHosts()).hosts
+  const seen = state.certAlerts ?? {}
+  const alerts = []
+  for (const cfg of hostsList) {
+    let certs = []
+    try { certs = await scanCerts(cfg) } catch { continue }
+    for (const cert of certs) {
+      if (typeof cert.days !== 'number') continue
+      const threshold = cert.days <= 3 ? 3 : cert.days <= 7 ? 7 : cert.days <= 14 ? 14 : 0
+      if (!threshold) continue
+      const key = `${cfg.name}:${cert.domain}:${threshold}`
+      if (seen[key]) continue
+      seen[key] = Date.now()
+      alerts.push({
+        at: new Date().toISOString(),
+        level: threshold <= 3 ? 'critical' : 'warning',
+        kind: 'cert',
+        host: cfg.name,
+        message: `${cert.domain} 证书还有 ${cert.days} 天过期，请续期（面板：服务器 → 概览 → 证书）`,
+      })
+    }
+  }
+  if (alerts.length) await appendAlerts(alerts)
+  await patchState({ certLastRun: Date.now(), certAlerts: seen })
+  return { alerts: alerts.length }
+}
+
+
+/* ---------- alert delivery (webhooks) ---------- */
+
+function channelsFile() { return join(kitDir(), 'channels.json') }
+
+async function loadChannels() {
+  const all = await loadJsonFile('channels.json', { channels: [] })
+  return Array.isArray(all.channels) ? all : { channels: [] }
+}
+
+async function saveChannels(all) {
+  await saveJsonFile('channels.json', all)
+}
+
+const CHANNEL_TYPES = ['feishu', 'dingtalk', 'wecom', 'webhook']
+
+function channelPayload(type, text, extra) {
+  if (type === 'feishu') return { msg_type: 'text', content: { text } }
+  if (type === 'dingtalk') return { msgtype: 'text', text: { content: text } }
+  if (type === 'wecom') return { msgtype: 'text', text: { content: text } }
+  return { text, ...extra }
+}
+
+async function sendChannel(channel, text, extra) {
+  if (!channel?.url) throw new Error('webhook url is missing')
+  const response = await fetch(channel.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(channelPayload(channel.type, text, extra)),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const body = await response.text().catch(() => '')
+  return { ok: response.ok, status: response.status, body: body.slice(0, 300) }
+}
+
+function alertLine(alert) {
+  const time = new Date(alert.at || Date.now()).toLocaleString('zh-CN', { hour12: false })
+  const level = alert.level === 'critical' ? '🔴 严重' : alert.level === 'warning' ? '🟠 警告' : '🔵 提示'
+  return `${level}｜${alert.host || ''}｜${alert.message}\n${time}`
+}
+
+/** Send new alerts to every enabled channel, deduplicating for 10 minutes. */
+async function dispatchAlerts(alerts) {
+  const list = (alerts || []).filter(Boolean)
+  if (list.length === 0) return { sent: 0 }
+  const { channels } = await loadChannels()
+  const enabled = channels.filter(channel => channel.enabled !== false)
+  if (enabled.length === 0) return { sent: 0 }
+
+  const state = await loadState()
+  const delivered = state.delivered ?? {}
+  const now = Date.now()
+  const fresh = list.filter(alert => {
+    const key = `${alert.host}:${alert.level}:${alert.message}`.slice(0, 200)
+    if (delivered[key] && now - delivered[key] < 10 * 60_000) return false
+    delivered[key] = now
+    return true
+  })
+  if (fresh.length === 0) return { sent: 0 }
+
+  const text = fresh.map(alertLine).join('\n\n')
+  const results = []
+  for (const channel of enabled) {
+    const events = Array.isArray(channel.events) && channel.events.length ? channel.events : ['critical', 'warning']
+    if (!fresh.some(alert => events.includes(alert.level))) continue
+    try {
+      const result = await sendChannel(channel, text, { alerts: fresh })
+      results.push({ channel: channel.id, ...result })
+    } catch (error) {
+      results.push({ channel: channel.id, ok: false, error: String(error?.message || error) })
+    }
+  }
+  await patchState({ delivered })
+  return { sent: results.filter(item => item.ok).length, results }
+}
+
+async function testChannel(channel) {
+  const text = `✅ dsh-ops-kit 测试消息\n如果你看到这条，说明告警通道配置正确。\n${new Date().toLocaleString('zh-CN', { hour12: false })}`
+  return sendChannel(channel, text, { test: true })
+}
+
+
+/** Coarse cross-instance lock: mkdir is atomic, stale locks expire. */
+async function acquireLock(name, ttlMs = 5 * 60_000) {
+  const dir = join(kitDir(), name)
+  try {
+    await mkdir(dir, { recursive: false })
+    return true
+  } catch {
+    try {
+      const info = await stat(dir)
+      if (Date.now() - info.mtimeMs > ttlMs) {
+        await rm(dir, { recursive: true, force: true })
+        await mkdir(dir, { recursive: false })
+        return true
+      }
+    } catch { /* ignore */ }
+    return false
+  }
+}
+
+async function releaseLock(name) {
+  try { await rm(join(kitDir(), name), { recursive: true, force: true }) } catch { /* ignore */ }
 }
 
 export function apply(ctx) {
@@ -1360,18 +2874,30 @@ export function apply(ctx) {
         enabled: { type: 'boolean', description: 'turn scheduled checks on or off' },
         intervalMinutes: { type: 'number', description: 'minutes between automatic checks (1-1440)' },
         diskWarnPercent: { type: 'number', description: 'root-disk warning threshold in percent (50-99)' },
+        metricsMinutes: { type: 'number', description: 'minutes between metric samples (1-60)' },
         timeoutSec: { type: 'number', description: 'default request timeout in seconds (5-300)' },
         scanSec: { type: 'number', description: 'inventory scan timeout in seconds (10-600)' },
         actionSec: { type: 'number', description: 'action/log timeout in seconds (10-600)' },
+        quickCommands: { type: 'array', items: { type: 'string' }, description: 'custom quick commands shown under the terminal (max 12)' },
+        aiEnabled: { type: 'boolean', description: 'turn the AI assistant on or off' },
+        aiProvider: { type: 'string', description: 'provider id for the ops AI; empty means the DSH default model' },
+        aiModel: { type: 'string', description: 'model id for the ops AI; empty means the DSH default model' },
       },
       async execute(args = {}) {
         const patch = {}
         if (typeof args.enabled === 'boolean') patch.enabled = args.enabled
         if (typeof args.intervalMinutes === 'number') patch.intervalMinutes = Math.max(1, Math.min(Math.round(args.intervalMinutes), 1440))
         if (typeof args.diskWarnPercent === 'number') patch.diskWarnPercent = Math.max(50, Math.min(Math.round(args.diskWarnPercent), 99))
+        if (typeof args.metricsMinutes === 'number') patch.metricsMinutes = Math.max(1, Math.min(Math.round(args.metricsMinutes), 60))
         if (typeof args.timeoutSec === 'number') patch.timeoutSec = Math.max(5, Math.min(Math.round(args.timeoutSec), 300))
         if (typeof args.scanSec === 'number') patch.scanSec = Math.max(10, Math.min(Math.round(args.scanSec), 600))
         if (typeof args.actionSec === 'number') patch.actionSec = Math.max(10, Math.min(Math.round(args.actionSec), 600))
+        if (typeof args.aiEnabled === 'boolean') patch.aiEnabled = args.aiEnabled
+        if (typeof args.aiProvider === 'string') patch.aiProvider = args.aiProvider.slice(0, 80)
+        if (typeof args.aiModel === 'string') patch.aiModel = args.aiModel.slice(0, 120)
+        if (Array.isArray(args.quickCommands)) {
+          patch.quickCommands = args.quickCommands.map(item => String(item ?? '').trim()).filter(Boolean).slice(0, 12).map(item => item.slice(0, 160))
+        }
         const config = Object.keys(patch).length > 0 ? await saveConfig(patch) : await loadConfig()
         const state = await loadState()
         return {
@@ -1421,6 +2947,277 @@ export function apply(ctx) {
     }),
 
     asTool({
+      name: 'ops_backup',
+      description: 'Back up a MySQL database or a directory on a host, list backups, restore or delete one.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        action: { type: 'string', enum: ['list', 'backup', 'restore', 'remove'], description: 'defaults to list' },
+        type: { type: 'string', enum: ['mysql', 'dir'], description: 'with action=backup' },
+        database: { type: 'string', description: 'database name for mysql (empty = all)' },
+        path: { type: 'string', description: 'directory to archive with type=dir' },
+        dir: { type: 'string', description: 'where backups are stored on the server, default /home/backup' },
+        keep: { type: 'number', description: 'how many backups to keep, default 7' },
+        id: { type: 'string', description: 'backup id for restore/remove' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        const all = await loadJsonFile('backups.json', {})
+        if ((args.action ?? 'list') === 'list') return { host: cfg.name, backups: all[cfg.name] || [] }
+        if (args.action === 'restore') return restoreBackup(cfg, String(args.id ?? ''))
+        if (args.action === 'remove') {
+          const list = all[cfg.name] || []
+          const record = list.find(item => item.id === args.id)
+          if (record) await ssh(cfg, `rm -f ${q(record.file)}`, 30_000)
+          all[cfg.name] = list.filter(item => item.id !== args.id)
+          await saveJsonFile('backups.json', all)
+          return { host: cfg.name, backups: all[cfg.name] }
+        }
+        return runBackup(cfg, args)
+      },
+    }),
+
+    asTool({
+      name: 'ops_health',
+      description: 'Score one host 0-100 and list the issues worth fixing first (disk, memory, failed units, certificates, backups, monitors).',
+      parameters: { host: { type: 'string', description: 'host name from ops_hosts' } },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return computeHealth(cfg)
+      },
+    }),
+
+    asTool({
+      name: 'ops_cert',
+      description: 'List TLS certificates of the sites on a host and their remaining days, or renew them with certbot (dry run by default).',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        action: { type: 'string', enum: ['list', 'renew'], description: 'defaults to list' },
+        dryRun: { type: 'boolean', description: 'with action=renew, default true' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        if (args.action === 'renew') return renewCerts(cfg, args.dryRun !== false)
+        return { host: cfg.name, certs: await scanCerts(cfg) }
+      },
+    }),
+
+    asTool({
+      name: 'ops_cron',
+      description: 'List, add or remove crontab entries on a host.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        action: { type: 'string', enum: ['list', 'add', 'remove'], description: 'defaults to list' },
+        command: { type: 'string', description: 'shell command for action=add' },
+        minute: { type: 'string', description: 'minute field, default 0' },
+        hour: { type: 'string', description: 'hour field, default 3' },
+        day: { type: 'string', description: 'day of month, default *' },
+        month: { type: 'string', description: 'month, default *' },
+        weekday: { type: 'string', description: 'day of week, default *' },
+        index: { type: 'number', description: 'line index for action=remove' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        if (args.action === 'add') return addCron(cfg, args)
+        if (args.action === 'remove') return removeCron(cfg, args.index)
+        return { host: cfg.name, jobs: await listCron(cfg) }
+      },
+    }),
+
+    asTool({
+      name: 'ops_file_history',
+      description: 'List the .bak.<ts> versions of a config file, show a diff, or restore one of them.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        path: { type: 'string', description: 'file path on the host' },
+        action: { type: 'string', enum: ['list', 'diff', 'restore'], description: 'defaults to list' },
+        backup: { type: 'string', description: 'backup file path for diff/restore' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        const path = String(args.path ?? '')
+        if (args.action === 'diff') return fileDiff(cfg, path, String(args.backup ?? ''))
+        if (args.action === 'restore') return fileRestore(cfg, path, String(args.backup ?? ''))
+        return { host: cfg.name, backups: await fileHistory(cfg, path) }
+      },
+    }),
+
+    asTool({
+      name: 'ops_channels',
+      description: 'List, add, remove or test alert delivery channels (feishu / dingtalk / wecom / generic webhook).',
+      parameters: {
+        action: { type: 'string', enum: ['list', 'add', 'remove', 'test'], description: 'defaults to list' },
+        type: { type: 'string', enum: ['feishu', 'dingtalk', 'wecom', 'webhook'] },
+        url: { type: 'string', description: 'webhook URL' },
+        name: { type: 'string', description: 'display name' },
+        events: { type: 'array', items: { type: 'string' }, description: 'levels to send: critical / warning / info' },
+        id: { type: 'string', description: 'channel id for remove/test' },
+      },
+      async execute(args = {}) {
+        const all = await loadChannels()
+        if ((args.action ?? 'list') === 'list') return { channels: all.channels }
+        if (args.action === 'remove') {
+          all.channels = all.channels.filter(item => item.id !== args.id)
+          await saveChannels(all)
+          return { channels: all.channels }
+        }
+        if (args.action === 'test') {
+          const channel = all.channels.find(item => item.id === args.id)
+          if (!channel) throw new Error('channel not found')
+          return testChannel(channel)
+        }
+        const type = CHANNEL_TYPES.includes(args.type) ? args.type : 'webhook'
+        if (!/^https?:\/\//.test(String(args.url || ''))) throw new Error('webhook url must start with http(s)://')
+        const channel = {
+          id: `c${Date.now().toString(36)}`,
+          type,
+          name: args.name || type,
+          url: String(args.url),
+          events: Array.isArray(args.events) && args.events.length ? args.events : ['critical', 'warning'],
+          enabled: true,
+        }
+        all.channels = [...all.channels, channel]
+        await saveChannels(all)
+        return { channels: all.channels, channel }
+      },
+    }),
+
+    asTool({
+      name: 'ops_deploy',
+      description: 'Save and run a deploy job (git pull, build, restart, health check, auto rollback) on a host.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        action: { type: 'string', enum: ['list', 'save', 'remove', 'run'], description: 'defaults to list' },
+        id: { type: 'string', description: 'job id for run/remove' },
+        name: { type: 'string', description: 'job name' },
+        jobDir: { type: 'string', description: 'project directory on the server' },
+        repo: { type: 'string', description: 'git remote (optional, empty means no pull)' },
+        branch: { type: 'string', description: 'branch, default origin/main' },
+        build: { type: 'string', description: 'build command' },
+        restart: { type: 'string', description: 'restart command' },
+        health: { type: 'string', description: 'health check URL' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        const all = await loadJsonFile('deploys.json', {})
+        const list = all[cfg.name] || []
+        if ((args.action ?? 'list') === 'list') return { host: cfg.name, jobs: list }
+        if (args.action === 'remove') {
+          all[cfg.name] = list.filter(item => item.id !== args.id)
+          await saveJsonFile('deploys.json', all)
+          return { host: cfg.name, jobs: all[cfg.name] }
+        }
+        if (args.action === 'save') {
+          const job = { id: args.id || `d${Date.now().toString(36)}`, name: args.name || '发布', dir: args.jobDir, repo: args.repo || '', branch: args.branch || 'origin/main', build: args.build || '', restart: args.restart || '', health: args.health || '', rollback: true }
+          all[cfg.name] = args.id ? list.map(item => item.id === args.id ? { ...item, ...job } : item) : [...list, job]
+          await saveJsonFile('deploys.json', all)
+          return { host: cfg.name, jobs: all[cfg.name], job }
+        }
+        const job = list.find(item => item.id === args.id)
+        if (!job) throw new Error('deploy job not found')
+        return runDeploy(cfg, job)
+      },
+    }),
+
+    asTool({
+      name: 'ops_monitors',
+      description:
+        'List, add, remove or test service monitors on a host. Types: http (URL), port (host:port), '
+        + 'process (command pattern), service (systemd unit).',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        action: { type: 'string', enum: ['list', 'add', 'remove', 'test'], description: 'defaults to list' },
+        type: { type: 'string', enum: ['http', 'port', 'process', 'service', 'script'], description: 'with action=add' },
+        language: { type: 'string', enum: ['shell', 'python', 'js'], description: 'with type=script' },
+        script: { type: 'string', description: 'with type=script: the script body' },
+        target: { type: 'string', description: 'URL, host:port, process pattern or unit name' },
+        label: { type: 'string', description: 'short display name' },
+        intervalMinutes: { type: 'number', description: 'check interval; defaults to 5' },
+        id: { type: 'string', description: 'with action=remove or test' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        const all = await loadMonitors()
+        const list = all[cfg.name] || []
+        if ((args.action ?? 'list') === 'list') return { host: cfg.name, monitors: list }
+        if (args.action === 'remove') {
+          all[cfg.name] = list.filter(item => item.id !== args.id)
+          await saveMonitors(all)
+          return { host: cfg.name, monitors: all[cfg.name] }
+        }
+        if (args.action === 'test') {
+          const monitor = list.find(item => item.id === args.id)
+          if (!monitor) throw new Error('monitor not found')
+          const result = await runMonitor(cfg, monitor)
+          return { host: cfg.name, id: monitor.id, result }
+        }
+        const monitor = {
+          id: `m${Date.now().toString(36)}`,
+          type: ['http', 'port', 'process', 'service', 'script'].includes(args.type) ? args.type : 'http',
+          target: String(args.target ?? '').trim(),
+          label: String(args.label ?? '').trim(),
+          intervalMinutes: Math.max(1, Math.min(Number(args.intervalMinutes) || 5, 1440)),
+          createdAt: new Date().toISOString(),
+          ...(['shell', 'python', 'js'].includes(args.language) ? { language: args.language } : {}),
+          ...(args.script ? { script: String(args.script).slice(0, 4000) } : {}),
+        }
+        if (monitor.type === 'script' ? !monitor.script : !monitor.target) {
+          throw new Error(monitor.type === 'script' ? 'script is required' : 'target is required')
+        }
+        const result = await runMonitor(cfg, monitor)
+        monitor.last = result
+        monitor.lastOk = result.ok
+        all[cfg.name] = [...list, monitor]
+        await saveMonitors(all)
+        return { host: cfg.name, monitor, result }
+      },
+    }),
+
+    asTool({
+      name: 'ops_ai_models',
+      description: 'List the providers and models the ops AI can use, plus which one is currently selected.',
+      parameters: {},
+      async execute() {
+        const ctx = hostCtx
+        const llm = ctx ? (typeof ctx.get === 'function' ? (ctx.get('llm') ?? ctx.llm) : ctx.llm) : null
+        const defaults = ctx ? (typeof ctx.get === 'function' ? (ctx.get('agentDefaultModel') ?? ctx.agentDefaultModel) : ctx.agentDefaultModel) : null
+        const config = await loadConfig()
+        return {
+          providers: await collectModels(llm),
+          defaultSelection: defaults?.currentSelection?.() ?? null,
+          config: { aiEnabled: config.aiEnabled !== false, aiProvider: config.aiProvider || '', aiModel: config.aiModel || '' },
+        }
+      },
+    }),
+
+    asTool({
+      name: 'ops_ask',
+      description:
+        'Ask a plain-language question about a host. The model runs read-only commands itself and returns a short answer, '
+        + 'plus the commands it ran. State-changing commands are returned as needsConfirm instead of executed.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        question: { type: 'string', description: 'what the user asked, e.g. mysql 运行了吗' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return askAboutHost(cfg, String(args.question ?? ''))
+      },
+    }),
+
+    asTool({
+      name: 'ops_ai_command',
+      description: 'Turn a plain-language ops intent into ONE shell command for a host (no execution).',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        intent: { type: 'string', description: 'what the user wants, in natural language' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return aiCommand(cfg, String(args.intent ?? ''))
+      },
+    }),
+
+    asTool({
       name: 'ops_diagnose',
       description:
         'Plain-language diagnosis of one host: disk, memory, failed services, web ports and app state, '
@@ -1432,6 +3229,88 @@ export function apply(ctx) {
       async execute(args = {}) {
         const cfg = pickHost(await loadHosts(), args.host)
         return diagnose(cfg, String(args.question ?? ''))
+      },
+    }),
+
+    asTool({
+      name: 'ops_files',
+      description: 'List one directory on a host with sizes and mtimes.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        path: { type: 'string', description: 'absolute directory path; defaults to /' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return listDir(cfg, String(args.path ?? '/'))
+      },
+    }),
+
+    asTool({
+      name: 'ops_disk',
+      description: 'Directory sizes one level below a path, largest first. Use it to find what filled the disk.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        path: { type: 'string', description: 'absolute path; defaults to /' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return diskUsage(cfg, String(args.path ?? '/'))
+      },
+    }),
+
+    asTool({
+      name: 'ops_ps',
+      description: 'Top processes on a host by CPU or memory.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        sort: { type: 'string', enum: ['cpu', 'mem'], description: 'sort key; defaults to cpu' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return processList(cfg, args.sort === 'mem' ? 'mem' : 'cpu')
+      },
+    }),
+
+    asTool({
+      name: 'ops_kill',
+      description: 'Send a signal (TERM by default, KILL when asked) to one pid. Requires confirm=true.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        pid: { type: 'number', description: 'process id' },
+        signal: { type: 'string', enum: ['TERM', 'KILL', 'HUP'], description: 'signal; defaults to TERM' },
+        confirm: { type: 'boolean', description: 'must be true' },
+      },
+      async execute(args = {}) {
+        if (args.confirm !== true) throw new Error('killing a process needs confirm=true')
+        const cfg = pickHost(await loadHosts(), args.host)
+        return killProcess(cfg, args.pid, args.signal ?? 'TERM')
+      },
+    }),
+
+    asTool({
+      name: 'ops_logs',
+      description: 'Last N lines from a systemd unit or a log file on a host. Use source "nginx.service" or "file:/var/log/nginx/error.log".',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        source: { type: 'string', description: 'unit name, or file:/absolute/path' },
+        lines: { type: 'number', description: 'line count; defaults to 200' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return tailLog(cfg, String(args.source ?? ''), args.lines ?? 200)
+      },
+    }),
+
+    asTool({
+      name: 'ops_ssl',
+      description: 'Check the TLS certificate a host serves for a domain: subject, issuer, expiry and days left.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        domain: { type: 'string', description: 'domain to check, e.g. example.com' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return sslCheck(cfg, String(args.domain ?? ''))
       },
     }),
 
@@ -1461,6 +3340,26 @@ export function apply(ctx) {
         if (args.confirm !== true) throw new Error('writing a config needs confirm=true')
         const cfg = pickHost(await loadHosts(), args.host)
         return writeRemoteFile(cfg, String(args.path ?? ''), String(args.content ?? ''))
+      },
+    }),
+
+    asTool({
+      name: 'ops_ssh_test',
+      description: 'Test the SSH connection to one host and return ok, latency in ms, auth kind and the failure reason.',
+      parameters: { host: { type: 'string', description: 'host name from ops_hosts' } },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return testConnection(cfg)
+      },
+    }),
+
+    asTool({
+      name: 'ops_ssh_install_key',
+      description: 'Install this machine\'s ~/.ssh/id_ed25519.pub on a host (uses the stored password when present), so later connections need no password.',
+      parameters: { host: { type: 'string', description: 'host name from ops_hosts' } },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        return installKey(cfg)
       },
     }),
 
@@ -1598,15 +3497,28 @@ export function apply(ctx) {
     }))
   })
 
+  ctx.effect(() => () => {
+    for (const id of [...termSessions.keys()]) terminalClose(id)
+  })
+
   ctx.effect(() => {
     const tick = () => {
       void runScheduledPass().catch(() => {})
       void runMetricsPass().catch(() => {})
+      void runMonitorPass().catch(() => {})
+      void checkCertAlerts().catch(() => {})
     }
+    const previous = globalThis.__opsKitScheduler
+    if (previous) { clearInterval(previous.handle); clearTimeout(previous.first) }
     const handle = setInterval(tick, 60_000)
     handle.unref?.()
     const first = setTimeout(tick, 20_000)
     first.unref?.()
-    return () => { clearInterval(handle); clearTimeout(first) }
+    globalThis.__opsKitScheduler = { handle, first }
+    return () => {
+      clearInterval(handle)
+      clearTimeout(first)
+      if (globalThis.__opsKitScheduler?.handle === handle) globalThis.__opsKitScheduler = null
+    }
   })
 }

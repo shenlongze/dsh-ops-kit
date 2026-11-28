@@ -14,6 +14,17 @@ stored by the plugin.
 | `ops_run` | one shell command over SSH, returns stdout/stderr/exit code | yes (destructive commands need `confirm`) |
 | `ops_service` | `systemctl status/logs/start/stop/restart` on a unit | start/stop/restart need `confirm` |
 | `ops_docker` | `docker ps/logs/inspect/restart` | restart needs `confirm` |
+| `ops_backup` | MySQL dump / directory archive, list, restore, delete (retention N) | yes, `confirm` in the panel |
+| `ops_health` | 0–100 score plus the issues worth fixing first | no |
+| `ops_channels` | alert delivery to Feishu / DingTalk / WeCom / any webhook | no (test send only) |
+| `ops_cert` | certificate days left, certbot dry run or real renewal | renewal changes state |
+| `ops_cron` | list / add / remove crontab entries | yes |
+| `ops_file_history` | `.bak` versions of a config file, diff, rollback | rollback changes state |
+| `ops_deploy` | git pull → build → restart → health check, auto rollback | yes |
+| `ops_ask` | natural-language question; the model runs read-only commands itself | read-only |
+| `ops_monitors` | http / port / process / service / script heartbeat checks | yes |
+| `ops_ssh_test` | connectivity + latency + auth kind | no |
+| `ops_ai_models` | providers and models the ops AI can use | no |
 
 ## Design
 
@@ -82,3 +93,34 @@ nginx 最近 50 行日志
 ## License
 
 MIT
+
+
+## 0.3.0 — backups, health score, certificates, cron, config history, deploy
+
+- **Backups & restore.** `mysqldump` for a database or `tar.gz` for a directory,
+  stored under `/home/backup` by default, keep N copies, restore in one click.
+- **Health score.** 0–100 per host with the two or three issues that matter,
+  shown on the server detail page.
+- **Certificates.** Every nginx `server_name` is probed for its expiry date;
+  `certbot renew --dry-run` before a real renewal; alerts at 14 / 7 / 3 days.
+- **Scheduled tasks.** The server crontab, readable and editable from the panel.
+- **Config history.** Every `.bak.<ts>` version of a file can be diffed and
+  rolled back.
+- **One-click deploy.** git pull → build → restart → health check, with an
+  automatic rollback to the previous commit when the health check fails.
+
+Panel navigation: overview → server detail with ten sub-pages
+(summary, monitor, config, apps, logs, files, terminal, backups, tasks, deploy).
+
+## Alert delivery
+
+Alerts produced by the scheduler (host down, disk pressure, failed units, monitor
+failures, certificate expiry) are pushed to the configured channels:
+
+- `feishu` → `{"msg_type":"text","content":{"text":...}}`
+- `dingtalk` / `wecom` → `{"msgtype":"text","text":{"content":...}}`
+- `webhook` → `{"text":...,"alerts":[...]}` for anything else
+
+Each channel chooses which levels it receives (critical / warning / info). The
+same alert is not resent within 10 minutes. Channels live in
+`~/.dsh/ops-kit/channels.json` with mode 0600, because the URL itself is a secret.
