@@ -1130,7 +1130,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ops-card-h' }, T.ssl),
           h('div', { className: 'ops-card-b' },
             h('div', { className: 'ops-chips' },
-              h('input', { className: 'ops-input', style: { flex: '1 1 220px' }, value: sslDomain, placeholder: 'shenlongze.cn', onChange: e => setSslDomain(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void checkSsl() } }),
+              h('input', { className: 'ops-input', style: { flex: '1 1 220px' }, value: sslDomain, placeholder: 'example.com', onChange: e => setSslDomain(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void checkSsl() } }),
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'ssl', onClick: () => { void checkSsl() } }, busy === 'ssl' ? T.reading : T.checkSsl)),
             sslResult ? h('div', null,
               h('div', { className: 'ops-sub' }, `${sslResult.domain}: ${sslResult.subject || ''}`),
