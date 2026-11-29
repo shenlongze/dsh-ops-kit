@@ -2,6 +2,6 @@
   "meta": {
     "title": "运维工具包",
     "description": "在对话里管服务器：34 个工具加侧栏面板，覆盖 SSH 清单、健康检查、日志与进程、备份恢复、证书、计划任务、一键发布和飞书/钉钉/企业微信告警；改状态的操作一律要求确认。",
-    "detail": "docs/DETAIL.md"
+    "detail": "docs/DETAIL.zh.md"
   }
 }

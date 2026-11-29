@@ -96,8 +96,8 @@ dsh plugin --profile desktop add dsh-ops-kit
 ```
 
 A task-oriented walkthrough (setup checks, the ten panel pages, setting defaults,
-data sensitivity, troubleshooting) is in
-[docs/USAGE.zh-CN.md](docs/USAGE.zh-CN.md) — written in Chinese.
+data sensitivity, troubleshooting) is in [docs/USAGE.md](docs/USAGE.md), also
+available in Chinese: [docs/USAGE.zh-CN.md](docs/USAGE.zh-CN.md).
 
 Local development install (directory):
 

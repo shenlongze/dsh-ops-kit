@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2 — 2026-11-29
+
+市场展示与文档，无代码变更：
+
+- 新增市场详情首图 `docs/preview.svg`（640×300，纯图形无文字，浅色/深色都能读）；
+  详情页文档按规范改为「一行图片」：英文 `docs/DETAIL.md`、中文 `docs/DETAIL.zh.md`
+- 新增英文使用说明 `docs/USAGE.md`（与 `USAGE.zh-CN.md` 对应）
+- `ssh2` 声明为**可选** peer 依赖（`peerDependenciesMeta.optional`），
+  用密钥认证的安装不会再收到缺依赖的警告
+
 ## 0.3.1 — 2026-11-29
 
 文档与元数据修正，无代码变更（功能与 0.3.0 相同）：

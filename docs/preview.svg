@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="Ops panel: three hosts with status dots, a health gauge, metric sparklines and a confirm-guarded shield">
+  <rect x="0" y="0" width="640" height="300" rx="16" fill="#F5F7FA"/>
+  <rect x="0.5" y="0.5" width="639" height="299" rx="16" fill="none" stroke="#E3E7ED"/>
+
+  <!-- host list -->
+  <rect x="48" y="48" width="170" height="204" rx="12" fill="#FFFFFF" stroke="#E3E7ED"/>
+
+  <circle cx="70" cy="82" r="5" fill="#22C55E"/>
+  <rect x="86" y="75" width="86" height="7" rx="3.5" fill="#DCE2EA"/>
+  <rect x="86" y="89" width="54" height="7" rx="3.5" fill="#EDF1F6"/>
+
+  <circle cx="70" cy="136" r="5" fill="#F59E0B"/>
+  <rect x="86" y="129" width="74" height="7" rx="3.5" fill="#DCE2EA"/>
+  <rect x="86" y="143" width="46" height="7" rx="3.5" fill="#EDF1F6"/>
+
+  <circle cx="70" cy="190" r="5" fill="#94A3B8"/>
+  <rect x="86" y="183" width="94" height="7" rx="3.5" fill="#DCE2EA"/>
+  <rect x="86" y="197" width="60" height="7" rx="3.5" fill="#EDF1F6"/>
+
+  <!-- health gauge -->
+  <rect x="232" y="48" width="176" height="204" rx="12" fill="#FFFFFF" stroke="#E3E7ED"/>
+  <circle cx="320" cy="112" r="34" fill="none" stroke="#E9EDF2" stroke-width="11"/>
+  <circle cx="320" cy="112" r="34" fill="none" stroke="#2563EB" stroke-width="11"
+          stroke-linecap="round" stroke-dasharray="153.8 59.8"
+          transform="rotate(-90 320 112)"/>
+  <polyline points="308,112 316,120 332,102" fill="none" stroke="#16A34A"
+            stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="252" y="166" width="136" height="8" rx="4" fill="#E9EDF2"/>
+  <rect x="252" y="166" width="104" height="8" rx="4" fill="#2563EB"/>
+  <rect x="252" y="184" width="136" height="8" rx="4" fill="#E9EDF2"/>
+  <rect x="252" y="184" width="86" height="8" rx="4" fill="#22C55E"/>
+  <rect x="252" y="202" width="136" height="8" rx="4" fill="#E9EDF2"/>
+  <rect x="252" y="202" width="58" height="8" rx="4" fill="#F59E0B"/>
+
+  <!-- metrics and confirm guard -->
+  <rect x="422" y="48" width="170" height="204" rx="12" fill="#FFFFFF" stroke="#E3E7ED"/>
+
+  <polyline points="446,112 468,94 490,104 512,80 534,92 556,72 578,84"
+            fill="none" stroke="#2563EB" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="446,132 468,122 490,130 512,116 534,124 556,112 578,118"
+            fill="none" stroke="#22C55E" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="446,150 468,146 490,150 512,142 534,148 556,140 578,144"
+            fill="none" stroke="#F59E0B" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round"/>
+
+  <path d="M507 168 l28 11 v24 c0 17 -13 28 -28 34 c-15 -6 -28 -17 -28 -34 v-24 z"
+        fill="#ECFDF5" stroke="#22C55E" stroke-width="2.5" stroke-linejoin="round"/>
+  <polyline points="495,197 504,206 520,188" fill="none" stroke="#16A34A"
+            stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
