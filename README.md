@@ -53,6 +53,10 @@ stored by the plugin.
 dsh plugin --profile desktop add dsh-ops-kit
 ```
 
+A task-oriented walkthrough (setup checks, the ten panel pages, setting defaults,
+data sensitivity, troubleshooting) is in [docs/USAGE.zh-CN.md](docs/USAGE.zh-CN.md)
+— written in Chinese.
+
 Local development install (directory):
 
 ```
