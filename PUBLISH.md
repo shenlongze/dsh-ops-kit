@@ -1,70 +1,68 @@
-# 发布清单（dsh-ops-kit 0.2.0）
+# 发布清单（dsh-ops-kit 0.3.0）— 已完成
 
-本机已就绪：版本 0.2.0、MIT LICENSE、10 个文件 / 35.2 KB、本地 git 已提交。
-下面四件事只有你能做（需要你的账号）。
+**状态：已发布上线。** `https://www.npmjs.com/package/dsh-ops-kit` → `latest = 0.3.0`
 
-## 1. npm（主渠道，最重要）
+| 项 | 值 |
+|---|---|
+| 版本 | 0.3.0（首次发布，`latest`） |
+| tarball shasum | `d643eaa1297debd1d5ed364e5a94e949d2cf1dd2`（与本地 `npm pack` 一致） |
+| 文件数 / 体积 | 11 个文件 / 319,006 B 解包（82.2 kB 包） |
+| 依赖 | 无（`dependencies: {}`） |
+| 发布时间 | 2026-11-29 09:21 UTC |
+| 安装命令 | `dsh plugin add dsh-ops-kit` |
 
-发布后任何人一条命令即可安装：
+## 这次踩到的两个坑（再发新版会再遇到）
 
-```bash
-dsh plugin --profile desktop add dsh-ops-kit
+### 1. 新账号首发的 2FA 门槛
+
+`npm publish` 必须满足其一：**账号开启 2FA**，或**用勾了 Bypass 2FA 的 granular token**。
+只勾 "Read and write" 不够 —— `bypass_2fa` 是独立字段，可用
+`GET /-/npm/v1/tokens` 直接核对：`"bypass_2fa": true` 才能发。
+
+### 2. 首发会先进 staged 审核队列
+
+发布成功（`+ dsh-ops-kit@0.3.0`）后**不会立刻可安装**。registry 上先出现一个占位版：
+
+```
+latest = 0.0.0-stage   "Temporary package placeholder for staged publishing"
+GET /dsh-ops-kit/0.3.0  → 404 "version not found"
 ```
 
-步骤：
+本次从提交到 `latest = 0.3.0` 大约 **5 分钟**。期间 `npm stage list` 是**空**的 ——
+没有需要人工点「Approve」的东西，等就行，不要去后台找批准按钮。
+超过 30 分钟仍未上线，才需要看 npmjs.com 的 *Staged Packages* 或邮件。
 
-```bash
-cd /Users/shenzhen/Documents/deepseek-harness/default-workspace/dsh-ops-kit
-npm login                 # 输入用户名/密码/邮箱验证码（或 2FA OTP）
-npm publish --access public
-npm view dsh-ops-kit version   # 应显示 0.2.0
-```
+## Token 卫生（待办）
 
-- 包名 `dsh-ops-kit` 在 npm 上**未被占用**（已查，404）
-- 如果开了 2FA，publish 时会要 OTP
-- 发布内容：`index.js`、`client.js`、`cordis.patch.yml`、`locale/*.json`、`docs/DETAIL.md`、`icon.svg`、`README.md`、`LICENSE`
+- [ ] **撤销泄露的 token**：`dsh_token`（`npm_fNZ3…5WxT`）和 `dsh-token`（`npm_6v5X…LQoQ`，
+      bypass 2FA）都已出现在会话记录里，发完应 revoke：<https://www.npmjs.com/settings/shenlongze/tokens>
+- [ ] bypass-2FA token 用于**直接发布**的通道 **2027-01 起关闭**，届时必须切 Trusted Publishing
 
-## 2. GitHub（源码 + 品牌背书，目录收录基本都要求有仓库）
+## 后续：切 Trusted Publishing（不再需要任何 token）
 
-```bash
-cd /Users/shenzhen/Documents/deepseek-harness/default-workspace/dsh-ops-kit
-gh auth login                                    # 或 gh auth login --web
-gh repo create shenlongze/dsh-ops-kit --public --source=. --push
-gh release create v0.2.0 --title "0.2.0" --notes "首个公开版本：卡片首页、监控图表、配置浏览、应用管理、AI 诊断"
-```
+首次发布必须人工完成 —— npm **不支持为还不存在的包预配 Trusted Publisher**，
+所以顺序只能是「先发出来，再配 OIDC」：
 
-仓库地址写的是 `github.com/shenlongze/dsh-ops-kit`；如果你 GitHub 用户名不同，先改 `package.json` 的 `repository` / `homepage` / `bugs` 三个字段再发布。
+1. `gh auth login && gh repo create shenlongze/dsh-ops-kit --public --source=. --push`
+2. `https://www.npmjs.com/package/dsh-ops-kit/settings` → **Trusted Publisher** → GitHub Actions（填仓库 + workflow 名）
+3. workflow 用 `id-token: write` + `npm publish`，**不存 `NPM_TOKEN`**
 
-## 3. 插件目录（发布后 1-3 天内在这些地方出现/可提交）
+> 本机 npm 10.8.3 没有 `npm trust`（需 11.19+），所以第 2 步走网页。
 
-| 渠道 | 怎么进 | 谁做 |
-|---|---|---|
-| **dshmarket**（DSH 可视化市场） | 它抓 npm 上带 `dsh-plugin` 关键词的包，发布后自动进索引；也可在插件里手动「检查更新」 | 自动 |
-| **awesome-dsh-plugin.com** | 向 `awesome-dsh-plugin/awesome-dsh-plugin` 提 PR，在列表里加一行 | 我可以起草 PR 内容 |
-| **GitHub topic** | 仓库加上 topic `dsh-plugin`、`deepseek-harness` | 建仓时设 |
-| **dsh-market / 官方插件市场索引** | 部分索引是人工维护，需要邮件或 issue 申请 | 我可以起草 |
+## 已完成的验证
 
-## 4. 本机验证（发布前必做）
-
-```bash
-cd /Users/shenzhen/Documents/deepseek-harness/default-workspace/dsh-ops-kit
-npm pack --dry-run          # 确认文件清单
-node --check index.js && node --check client.js
-```
-
-安装后再用一次真实操作确认（面板能打开、诊断能出 AI 回答）。
-
-## 建议顺序
-
-1. `npm login` + `npm publish` —— 先让包可用
-2. `gh repo create` —— 再让目录能收录
-3. 我帮你写 awesome-dsh-plugin 的 PR 文案 + README 首图
-4. 0.2.1 修一轮用户反馈
-
-## 需要我做的部分
-
-- [x] 版本号、LICENSE、package.json 元数据、打包预览
-- [x] 本地 git 提交
-- [ ] README 首图 / 截图（可以截面板四页）
+- [x] `npm pack --dry-run` 文件清单
+- [x] `node --check index.js && node --check client.js`
+- [x] registry 元数据：`dsh.bundle.patch`、`dsh.client`、`keywords` 含 `dsh-plugin`（市场靠这个抓）
+- [x] **desktop profile**：`dsh-ops-kit@0.3.0` 实体安装（非 `link:`），工具热更新，3 台主机清单完整
+- [x] **web profile**：`dsh plugin --profile web add` 安装 + 自动登记进 `dsh.profile.bundles`，
+      `--dump-config` 中确认 `- id: dsh-ops-kit` 插件行存在
+- [ ] 真实运维操作复验（SSH 连通、面板、AI 诊断）—— 装完尚未逐个点过
+- [ ] README 首图 / 截图
 - [ ] awesome-dsh-plugin 的 PR 文案
-- [ ] 发布后 0.2.1 的迭代清单
+
+## 备注：ssh2 依赖
+
+`index.js` 用 `createRequire` 在运行时从 profile 找 `ssh2`，找不到就降级并给出明确报错。
+所以**免密/密钥登录开箱可用**，密码登录要求目标 profile 里已有 `ssh2`。
+全新 profile 上装完后若要用密码登录，记得补 `ssh2`。
