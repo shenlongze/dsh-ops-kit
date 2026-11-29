@@ -1,5 +1,7 @@
 # dsh-ops-kit
 
+**English** | [简体中文](README.zh-CN.md)
+
 Server operations from a DeepSeek Harness chat, with no SDK and no credentials
 stored by the plugin.
 
