@@ -1756,7 +1756,7 @@ window.__ModuleLoader__.load({
           adding ? h('div', { className: 'ops-form' },
             h('label', { className: 'ops-sub' }, T.name, h('input', { className: 'ops-input', value: form.name, disabled: Boolean(editName), onChange: e => setForm({ ...form, name: e.target.value }) })),
             h('label', { className: 'ops-sub' }, T.alias, h('input', { className: 'ops-input', value: form.alias || '', onChange: e => setForm({ ...form, alias: e.target.value }), placeholder: '公司网站' })),
-            h('label', { className: 'ops-sub' }, T.host, h('input', { className: 'ops-input', value: form.host, onChange: e => setForm({ ...form, host: e.target.value }), placeholder: '47.113.187.93' })),
+            h('label', { className: 'ops-sub' }, T.host, h('input', { className: 'ops-input', value: form.host, onChange: e => setForm({ ...form, host: e.target.value }), placeholder: '203.0.113.10' })),
             h('label', { className: 'ops-sub' }, T.user, h('input', { className: 'ops-input', value: form.user, onChange: e => setForm({ ...form, user: e.target.value }), placeholder: 'root' })),
             h('label', { className: 'ops-sub' }, T.key, h('input', { className: 'ops-input', value: form.key, onChange: e => setForm({ ...form, key: e.target.value }), placeholder: '~/.ssh/id_ed25519' })),
             h('label', { className: 'ops-sub' }, T.password, h('input', { className: 'ops-input', type: 'password', value: form.password, onChange: e => setForm({ ...form, password: e.target.value }), placeholder: '••••••', autoComplete: 'new-password' })),
