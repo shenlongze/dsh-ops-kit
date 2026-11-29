@@ -2,48 +2,90 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Server operations from a DeepSeek Harness chat, with no SDK and no credentials
-stored by the plugin.
+Server operations from a DeepSeek Harness chat: **34 tools plus a sidebar panel**,
+no SDK, and no credentials stored by the plugin.
 
-## What it adds
+🔒 marks an action that needs `confirm: true` — the tool fails closed instead of
+asking in a second turn.
 
-| Tool | What it does | Changes state |
-|---|---|---|
-| `ops_hosts` | list / add / remove SSH hosts (`~/.dsh/ops-kit/hosts.json`) | only that file |
-| `ops_status` | uptime + load, memory, root disk, failed systemd units, Docker containers | no |
-| `ops_check_all` | all hosts in parallel, one summary row each, appends to history | no |
-| `ops_batch` | one command on several hosts in parallel, bounded row per host | yes (destructive commands need `confirm`) |
-| `ops_run` | one shell command over SSH, returns stdout/stderr/exit code | yes (destructive commands need `confirm`) |
-| `ops_service` | `systemctl status/logs/start/stop/restart` on a unit | start/stop/restart need `confirm` |
-| `ops_docker` | `docker ps/logs/inspect/restart` | restart needs `confirm` |
-| `ops_backup` | MySQL dump / directory archive, list, restore, delete (retention N) | yes, `confirm` in the panel |
-| `ops_health` | 0–100 score plus the issues worth fixing first | no |
-| `ops_channels` | alert delivery to Feishu / DingTalk / WeCom / any webhook | no (test send only) |
-| `ops_cert` | certificate days left, certbot dry run or real renewal | renewal changes state |
-| `ops_cron` | list / add / remove crontab entries | yes |
-| `ops_file_history` | `.bak` versions of a config file, diff, rollback | rollback changes state |
-| `ops_deploy` | git pull → build → restart → health check, auto rollback | yes |
-| `ops_ask` | natural-language question; the model runs read-only commands itself | read-only |
-| `ops_monitors` | http / port / process / service / script heartbeat checks | yes |
-| `ops_ssh_test` | connectivity + latency + auth kind | no |
-| `ops_ai_models` | providers and models the ops AI can use | no |
+## Connect and inventory
+
+| Tool | What it does |
+|---|---|
+| `ops_hosts` | list / add / update / remove SSH hosts (`~/.dsh/ops-kit/hosts.json`) |
+| `ops_ssh_test` | connectivity, latency and the auth kind actually used |
+| `ops_ssh_install_key` | install this machine's public key using the stored password |
+| `ops_inventory` | read-only scan: listening ports, services, containers, nginx sites, java processes, crontab, mounts |
+
+## Look at a host (read-only)
+
+| Tool | What it does |
+|---|---|
+| `ops_status` | uptime + load, memory, root disk, failed systemd units, containers |
+| `ops_check_all` | every host in parallel, one summary row each, appends to history |
+| `ops_health` | 0–100 score plus the issues worth fixing first |
+| `ops_metrics` | CPU / memory / disk samples over a window (capped at 20 000 rows) |
+| `ops_ps` | top processes by CPU or memory |
+| `ops_disk` | directory sizes one level below a path |
+| `ops_logs` | journal unit or log-file tail |
+| `ops_files` | directory listing with sizes and mtimes |
+| `ops_ssl` | certificate subject, issuer, expiry for one domain |
+| `ops_diagnose` | plain-language diagnosis with suggested next actions |
+
+## Change something
+
+| Tool | What it does |
+|---|---|
+| `ops_run` | one shell command; a destructive denylist needs 🔒 |
+| `ops_batch` | the same command on several hosts in parallel |
+| `ops_service` | `systemctl status/logs/start/stop/restart` (start/stop/restart 🔒) |
+| `ops_docker` | `docker ps/logs/inspect/restart` (restart 🔒) |
+| `ops_kill` | TERM / KILL / HUP one pid 🔒 |
+| `ops_cleanup` | vacuum the journal, truncate rotated logs 🔒 |
+| `ops_monitors` | http / port / process / service / script heartbeat checks |
+
+## Config and files
+
+| Tool | What it does |
+|---|---|
+| `ops_config` | scheduler settings: interval, disk threshold, timeouts, quick commands, AI model |
+| `ops_config_file` | read one configuration file |
+| `ops_save_config` | write a config file after backing it up 🔒 |
+| `ops_file_history` | `.bak.<ts>` versions of a file, diff, rollback 🔒 |
+
+## Backups, certificates, schedule, deploy
+
+| Tool | What it does |
+|---|---|
+| `ops_backup` | MySQL dump or directory archive, list, restore, delete, retention N |
+| `ops_cert` | certificate days left, `certbot renew --dry-run`, real renewal |
+| `ops_cron` | list / add / remove crontab entries |
+| `ops_deploy` | git pull → build → restart → health check, automatic rollback |
+
+## Alerts and AI
+
+| Tool | What it does |
+|---|---|
+| `ops_channels` | alert delivery to Feishu / DingTalk / WeCom / any webhook, plus test send |
+| `ops_alerts` | recent alerts from the scheduled checks |
+| `ops_ask` | natural-language question; the model runs read-only commands itself |
+| `ops_ai_command` | turn an intent into ONE command, without executing it |
+| `ops_ai_models` | providers and models the ops AI can use |
 
 ## Design
 
-- **Zero dependencies.** It uses the system `ssh` client in `BatchMode`, so key
-  or ssh-agent authentication must already work. No passwords, no private keys
-  are stored.
-- **Password or key.** A host can be added with only IP + user + password; the
-  plugin connects through its own `ssh2` client, so no key setup is needed. A
-  host without a stored password uses the system `ssh` client and your keys.
-  Passwords live in `$DSH_HOME/ops-kit/secrets.json` with mode 0600; they are
-  base64-encoded, not encrypted, so treat that file as a secret.
+- **No SDK, no credential storage by default.** Key authentication goes through
+  the system `ssh` client in `BatchMode`, so the plugin never reads your keys.
+  Password authentication uses the plugin's own `ssh2` client and is the only
+  case where a secret is stored (see below).
+- **Password or key.** A host can be added with only IP + user + password; that
+  path needs `ssh2` present in the profile. A host without a stored password
+  uses the system `ssh` client and your keys or agent.
 - **Inventory outside the profile.** Hosts live in
   `$DSH_HOME/ops-kit/hosts.json` (default `~/.dsh/ops-kit/hosts.json`), so
   upgrading or removing the plugin does not lose them.
 - **Read/write separation.** Health checks are always read-only. Anything that
-  changes a service or container requires `confirm: true`, and `ops_run`
-  refuses a short list of destructive commands without it.
+  changes a service or container requires `confirm: true`.
 - **Bounded output.** Tool results are clipped at 8 KB with an explicit
   truncation marker, so a runaway log line cannot flood the model context.
 
@@ -54,8 +96,8 @@ dsh plugin --profile desktop add dsh-ops-kit
 ```
 
 A task-oriented walkthrough (setup checks, the ten panel pages, setting defaults,
-data sensitivity, troubleshooting) is in [docs/USAGE.zh-CN.md](docs/USAGE.zh-CN.md)
-— written in Chinese.
+data sensitivity, troubleshooting) is in
+[docs/USAGE.zh-CN.md](docs/USAGE.zh-CN.md) — written in Chinese.
 
 Local development install (directory):
 
@@ -65,14 +107,13 @@ Plugins → Add plugin → select this directory
 
 ## Panel
 
-The bundle also ships a sidebar page (**Ops**) that lists hosts, adds or removes
-them, runs one host's health check, or checks every host at once. Runs are
-recorded in `$DSH_HOME/ops-kit/history.json` and shown at the bottom of the page.
-The panel talks to the host half through `/ops-kit/api/*`.
+The bundle ships a sidebar page (**Ops**) with ten sub-pages per host: overview,
+monitor, config, apps, logs, files, terminal (real PTY), backups, tasks, deploy.
+The overview lists hosts and runs one host or all hosts at once; runs are
+recorded in `$DSH_HOME/ops-kit/history.json`. The panel talks to the host half
+through `/ops-kit/api/*`.
 
-It also carries a batch-command box (pick hosts or leave all), and a per-host
-**Actions** panel that lists running systemd services and containers with
-Logs / Restart / Stop buttons. Restart and stop ask for confirmation first.
+Restart, stop, restore and rollback all ask for confirmation in the panel first.
 
 ## First run
 
@@ -88,18 +129,13 @@ nginx 最近 50 行日志
 把 web-1 上的 my-api 重启一下（我确认）
 ```
 
-## Limits (deliberately not implemented yet)
+## Limits (deliberately not implemented)
 
-- No interactive PTY: long interactive sessions need the terminal panel plugins.
-- No cloud APIs (Aliyun/Tencent/AWS). This kit only speaks SSH.
-- No metric history or alerting: `ops_status` is a point-in-time snapshot.
+- No cloud APIs (Aliyun / Tencent / AWS). This kit only speaks SSH.
+- No application-level deploys beyond `ops_deploy` (no Docker Compose, no k8s).
 - No Windows remoting: SSH to Windows works only if the host runs an SSH server
   with a POSIX-like shell.
-
-## License
-
-MIT
-
+- Metric retention is a bounded row cap, not a time-series database.
 
 ## 0.3.0 — backups, health score, certificates, cron, config history, deploy
 
@@ -115,9 +151,6 @@ MIT
 - **One-click deploy.** git pull → build → restart → health check, with an
   automatic rollback to the previous commit when the health check fails.
 
-Panel navigation: overview → server detail with ten sub-pages
-(summary, monitor, config, apps, logs, files, terminal, backups, tasks, deploy).
-
 ## Alert delivery
 
 Alerts produced by the scheduler (host down, disk pressure, failed units, monitor
@@ -130,3 +163,7 @@ failures, certificate expiry) are pushed to the configured channels:
 Each channel chooses which levels it receives (critical / warning / info). The
 same alert is not resent within 10 minutes. Channels live in
 `~/.dsh/ops-kit/channels.json` with mode 0600, because the URL itself is a secret.
+
+## License
+
+MIT

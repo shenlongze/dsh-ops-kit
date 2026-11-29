@@ -1,0 +1,51 @@
+# Publishes to npm via OIDC trusted publishing — no NPM_TOKEN anywhere.
+#
+# One-time setup on npmjs.com before this workflow can work:
+#   https://www.npmjs.com/package/dsh-ops-kit/settings → Trusted Publisher
+#   → GitHub Actions, repository `shenlongze/dsh-ops-kit`,
+#     workflow filename `publish.yml`, environment left blank.
+#
+# Release: bump the version, commit, then
+#   git tag v0.3.1 && git push origin v0.3.1
+
+name: publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm >= 11.5.2.
+      - name: Upgrade npm
+        run: npm install -g npm@latest
+
+      - name: Verify the tag matches package.json
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(node -p "require('./package.json').version")
+          if [ "$tag" != "$version" ]; then
+            echo "tag v$tag does not match package.json version $version" >&2
+            exit 1
+          fi
+
+      - name: Check syntax
+        run: |
+          node --check index.js
+          node --check client.js
+
+      - name: Publish
+        run: npm publish --access public

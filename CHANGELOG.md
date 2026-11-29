@@ -1,23 +1,24 @@
 # Changelog
 
-## 0.3.0 — alert delivery
-
-- Alert delivery to Feishu / DingTalk / WeCom group bots and any generic webhook
-  (`ops_channels`), levels selectable per channel, 10-minute dedupe, test send.
-- Certificate expiry alerts at 14 / 7 / 3 days (once per threshold).
-
 ## 0.3.0 — 2026-11-29
 
 新增六项能力（P0 + P1）：
 
-- 备份与恢复：MySQL 逻辑备份、目录打包、保留策略、一键恢复（ops_backup）
-- 健康分：0–100 评分 + 待办清单，首页展示（ops_health）
-- 证书：站点证书剩余天数、certbot 预演/正式续期、14/7/3 天告警（ops_cert）
-- 计划任务：crontab 可视化增删（ops_cron）
-- 配置历史：`.bak` 版本、diff、回滚（ops_file_history）
-- 一键发布：git → 构建 → 重启 → 健康检查 → 自动回滚（ops_deploy）
+- 备份与恢复：MySQL 逻辑备份、目录打包、保留策略、一键恢复（`ops_backup`）
+- 健康分：0–100 评分 + 待办清单，首页展示（`ops_health`）
+- 证书：站点证书剩余天数、certbot 预演/正式续期、14/7/3 天告警（`ops_cert`）
+- 计划任务：crontab 可视化增删（`ops_cron`）
+- 配置历史：`.bak` 版本、diff、回滚（`ops_file_history`）
+- 一键发布：git → 构建 → 重启 → 健康检查 → 自动回滚（`ops_deploy`）
 
-面板新增子页：备份 / 计划任务 / 一键发布；概览页新增健康分与证书卡片；配置页新增历史版本。
+告警推送：
+
+- 飞书 / 钉钉 / 企业微信群机器人，以及任意通用 webhook（`ops_channels`），
+  每个渠道可单独选级别，10 分钟内去重，支持测试发送。
+- 证书到期在 14 / 7 / 3 天各告警一次。
+
+面板：新增备份 / 计划任务 / 一键发布三个子页；概览页新增健康分与证书卡片；
+配置页新增历史版本。
 
 ## 0.2.0 — 2026-11-28
 
