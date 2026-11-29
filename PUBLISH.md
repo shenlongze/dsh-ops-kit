@@ -38,14 +38,20 @@ GET /dsh-ops-kit/0.3.0  → 404 "version not found"
       bypass 2FA）都已出现在会话记录里，发完应 revoke：<https://www.npmjs.com/settings/shenlongze/tokens>
 - [ ] bypass-2FA token 用于**直接发布**的通道 **2027-01 起关闭**，届时必须切 Trusted Publishing
 
+## GitHub（已完成）
+
+- 源码：<https://github.com/shenlongze/dsh-ops-kit>，`main` + tag `v0.3.0`（commit `883ad39`）
+- 描述 / 网站 / topics 已设：`deepseek-harness`、`dsh-plugin`（市场收录靠后两个关键词）
+- 踩过的坑：建仓时别勾 README / .gitignore / license；topics 输完按**回车**，别按减号
+  （会把 `deepseek-harness-` 存成一个独立标签）
+
 ## 后续：切 Trusted Publishing（不再需要任何 token）
 
 首次发布必须人工完成 —— npm **不支持为还不存在的包预配 Trusted Publisher**，
-所以顺序只能是「先发出来，再配 OIDC」：
+所以顺序只能是「先发出来，再配 OIDC」。仓库那步已经做完，剩：
 
-1. `gh auth login && gh repo create shenlongze/dsh-ops-kit --public --source=. --push`
-2. `https://www.npmjs.com/package/dsh-ops-kit/settings` → **Trusted Publisher** → GitHub Actions（填仓库 + workflow 名）
-3. workflow 用 `id-token: write` + `npm publish`，**不存 `NPM_TOKEN`**
+1. `https://www.npmjs.com/package/dsh-ops-kit/settings` → **Trusted Publisher** → GitHub Actions（填 `shenlongze/dsh-ops-kit` + workflow 名）
+2. workflow 用 `id-token: write` + `npm publish`，**不存 `NPM_TOKEN`**
 
 > 本机 npm 10.8.3 没有 `npm trust`（需 11.19+），所以第 2 步走网页。
 
@@ -57,7 +63,8 @@ GET /dsh-ops-kit/0.3.0  → 404 "version not found"
 - [x] **desktop profile**：`dsh-ops-kit@0.3.0` 实体安装（非 `link:`），工具热更新，3 台主机清单完整
 - [x] **web profile**：`dsh plugin --profile web add` 安装 + 自动登记进 `dsh.profile.bundles`，
       `--dump-config` 中确认 `- id: dsh-ops-kit` 插件行存在
-- [ ] 真实运维操作复验（SSH 连通、面板、AI 诊断）—— 装完尚未逐个点过
+- [x] **GitHub**：`main` + `v0.3.0` 推送成功，仓库描述 / 网站 / topics 已配置
+- [ ] 真实运维操作复验（SSH 连通、面板、AI 诊断）—— 只测过 SSH 连通（221ms，密钥认证）
 - [ ] README 首图 / 截图
 - [ ] awesome-dsh-plugin 的 PR 文案
 
