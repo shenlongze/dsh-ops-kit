@@ -592,10 +592,16 @@ function createApiHandler({ connection } = {}) {
       if (route === 'app' && method === 'POST') {
         const body = (await readBody(req)) || {}
         const kind = String(body.kind ?? '')
-        if (!['service', 'docker'].includes(kind)) { sendJson(res, 400, { error: 'unsupported app kind' }); return }
+        if (!['service', 'docker', 'java'].includes(kind)) { sendJson(res, 400, { error: 'unsupported app kind' }); return }
         const action = String(body.action ?? 'logs')
         if (action !== 'logs' && body.confirm !== true) { sendJson(res, 400, { error: 'changing an app needs confirm=true' }); return }
         const cfg = pickHost(await loadHosts(), body.host)
+        if (kind === 'java') {
+          if (action !== 'logs') { sendJson(res, 400, { error: 'a java process only supports logs' }); return }
+          const pid = Number(String(body.name ?? '').replace(/[^0-9]/g, ''))
+          sendJson(res, 200, await tailProcessLog(cfg, pid, Number(body.lines) || 200))
+          return
+        }
         sendJson(res, 200, await hostAction(kind, cfg, String(body.name ?? ''), action))
         return
       }
@@ -1663,6 +1669,7 @@ async function killProcess(cfg, pid, signal = 'TERM') {
 async function tailLog(cfg, source, lines = 200) {
   const n = Math.min(Math.max(Number(lines) || 200, 20), 1000)
   const raw = String(source || '')
+  if (raw.startsWith('pid:')) return await tailProcessLog(cfg, Number(raw.slice(4)), n)
   let command
   if (raw.startsWith('file:')) {
     const path = raw.slice(5)
@@ -1674,6 +1681,51 @@ async function tailLog(cfg, source, lines = 200) {
   }
   const result = await ssh(cfg, command, 25_000)
   return { host: cfg.name, source: raw, ok: result.ok, lines: String(result.stdout || '').slice(0, 60_000), error: result.ok ? '' : cleanStderr(result.stderr) }
+}
+
+/**
+ * Log for a bare PID (java processes have no unit name).
+ * Uses the owning systemd unit when there is one, otherwise tails the newest
+ * .log/.out file the process actually has open.
+ */
+async function tailProcessLog(cfg, pid, lines = 200) {
+  const n = Math.min(Math.max(Number(lines) || 200, 20), 1000)
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error('a valid pid is required')
+
+  const unitRes = await ssh(cfg, `ps -o unit= -p ${pid} 2>/dev/null | tr -d ' \n'; true`, 20_000)
+  const unit = String(unitRes.stdout || '').trim()
+  if (unit && unit !== '-' && !unit.startsWith('session-') && !unit.includes(' ')) {
+    const res = await ssh(cfg, `journalctl -u ${unit} -n ${n} --no-pager 2>&1`, 25_000)
+    return {
+      host: cfg.name, source: `pid:${pid}`, resolved: unit, via: 'journal',
+      ok: res.ok, lines: String(res.stdout || '').slice(0, 60_000),
+      error: res.ok ? '' : cleanStderr(res.stderr),
+    }
+  }
+
+  const scan = await ssh(
+    cfg,
+    `for f in /proc/${pid}/fd/*; do t=$(readlink "$f" 2>/dev/null); case "$t" in *.log|*.out) [ -f "$t" ] && printf '%s\\n' "$t";; esac; done 2>/dev/null | sort -u | head -20`,
+    20_000,
+  )
+  const files = String(scan.stdout || '').split('\n').map(s => s.trim()).filter(f => f.startsWith('/'))
+  if (files.length === 0) {
+    return {
+      host: cfg.name, source: `pid:${pid}`, resolved: '', via: 'none',
+      ok: false, lines: '',
+      error: `PID ${pid} 既不是 systemd 服务，也没有打开 .log / .out 文件。请到「文件」页找到日志路径，再在来源里填 file:/var/log/xxx.log`,
+    }
+  }
+
+  const quoted = files.map(f => JSON.stringify(f)).join(' ')
+  const newest = await ssh(cfg, `ls -1t ${quoted} 2>/dev/null | head -1`, 20_000)
+  const picked = String(newest.stdout || '').split('\n')[0].trim() || files[0]
+  const res = await ssh(cfg, `tail -n ${n} ${JSON.stringify(picked)} 2>&1`, 25_000)
+  return {
+    host: cfg.name, source: `pid:${pid}`, resolved: picked, via: 'file',
+    ok: res.ok, lines: String(res.stdout || '').slice(0, 60_000),
+    error: res.ok ? '' : cleanStderr(res.stderr),
+  }
 }
 
 /** TLS certificate expiry for a domain (checked from the host itself). */

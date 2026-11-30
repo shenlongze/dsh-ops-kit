@@ -96,7 +96,9 @@ window.__ModuleLoader__.load({
       aiNeedTerm: '先连上终端，生成的命令才会发到服务器', aiModel: '模型',
       process: '进程', byCpu: '按 CPU', byMem: '按内存', pid: 'PID', cpuUse: 'CPU', memUse: '内存', cmd: '命令',
       end: '结束', ending: '结束中…', confirmKill: '结束这个进程？',
-      logs: '日志', logSource: '来源（nginx.service 或 file:/var/log/x.log）', lines: '行数', load: '读取', auto: '自动刷新（5s）',
+      logs: '日志', logSource: '日志来源（可下拉选：服务名 / pid:12345 / file:/var/log/x.log）', lines: '行数', load: '读取', auto: '自动刷新（5s）',
+      logHint: '不知道填什么？点输入框会弹出下拉列表：systemd 服务（如 nginx.service）、java 进程（pid:12345）、或日志文件（file:/var/log/xxx.log）。选 java 进程时插件自己找日志——属于某个服务就用 journalctl，否则取它打开的最新 .log / .out 文件。',
+      logPick: '先选一个来源（点输入框有下拉列表），再点「读取」。',
       ssl: '证书', domain: '域名', checkSsl: '检查证书', daysLeft: '剩余天数', expireAt: '到期', noExpire: '没读到证书',
       files: '文件', upload: '上传', newFolder: '新建文件夹', size: '大小', modified: '修改时间', open: '进入', download: '下载', del: '删除', folderName: '文件夹名', confirmDel: '删除这个路径？',
       ask: '问一下', diagnose: '智能诊断', diagnosing: '诊断中…', askPh: '例如：网站为什么打不开？',
@@ -177,7 +179,9 @@ window.__ModuleLoader__.load({
       aiNeedTerm: 'Connect the terminal first so the command can be sent', aiModel: 'model',
       process: 'Processes', byCpu: 'By CPU', byMem: 'By memory', pid: 'PID', cpuUse: 'CPU', memUse: 'MEM', cmd: 'Command',
       end: 'End', ending: 'Ending…', confirmKill: 'Kill this process?',
-      logs: 'Logs', logSource: 'Source (nginx.service or file:/var/log/x.log)', lines: 'Lines', load: 'Load', auto: 'Auto refresh (5s)',
+      logs: 'Logs', logSource: 'Log source (pick from the list: unit / pid:12345 / file:/var/log/x.log)', lines: 'Lines', load: 'Load', auto: 'Auto refresh (5s)',
+      logHint: 'Not sure what to type? Click the field for a list: a systemd unit (nginx.service), a java process (pid:12345), or a log file (file:/var/log/x.log). For a java process the plugin finds the log itself — journalctl when it belongs to a unit, otherwise the newest .log / .out file it has open.',
+      logPick: 'Pick a source first (click the field for the list), then press Load.',
       ssl: 'Certificate', domain: 'Domain', checkSsl: 'Check certificate', daysLeft: 'days left', expireAt: 'expires', noExpire: 'no certificate read',
       files: 'Files', upload: 'Upload', newFolder: 'New folder', size: 'Size', modified: 'Modified', open: 'Open', download: 'Download', del: 'Delete', folderName: 'Folder name', confirmDel: 'Delete this path?',
       ask: 'Ask', diagnose: 'Diagnose', diagnosing: 'Diagnosing…', askPh: 'e.g. why is the site down?',
@@ -516,11 +520,14 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
       }
 
-      const loadLogs = async () => {
+      const loadLogs = async (src) => {
+        const source = String(src ?? logSource).trim()
+        if (!source) { setLogText(T.logPick); return }
         setBusy('logs')
         try {
-          const data = await api(`tail?host=${encodeURIComponent(cHost || hosts[0]?.name)}&source=${encodeURIComponent(logSource)}&lines=${logLines}`, {}, timeoutFor('action'))
-          setLogText(data.lines || data.error || '')
+          const data = await api(`tail?host=${encodeURIComponent(cHost || hosts[0]?.name)}&source=${encodeURIComponent(source)}&lines=${logLines}`, {}, timeoutFor('action'))
+          const head = data.resolved ? `# ${data.via === 'journal' ? 'journalctl -u ' + data.resolved : data.resolved}\n\n` : ''
+          setLogText(head + (data.lines || data.error || ''))
         } catch (e) { setLogText(String(e.message || e)) } finally { setBusy('') }
       }
 
@@ -1069,7 +1076,20 @@ window.__ModuleLoader__.load({
                 h('span', { className: app.status ? 'ops-ok' : 'ops-dim', style: { fontSize: '12px' } }, app.status || ''),
                 h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
                   app.config ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void openFile(app.config, app.name) } }, T.configFile) : null,
-                  h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === `act:${app.kind}:${app.name}:logs`, onClick: () => { void doAction(app.kind, app.name, 'logs') } }, busy === `act:${app.kind}:${app.name}:logs` ? T.reading : T.logs),
+                  h('button', {
+                    className: 'ops-btn ops-btn-sm',
+                    disabled: busy === `act:${app.kind}:${app.name}:logs`,
+                    onClick: () => {
+                      if (app.kind === 'java') {
+                        const src = `pid:${String(app.name).replace(/[^0-9]/g, '')}`
+                        setLogSource(src)
+                        setDetailTab('logs')
+                        void loadLogs(src)
+                        return
+                      }
+                      void doAction(app.kind, app.name, 'logs')
+                    },
+                  }, busy === `act:${app.kind}:${app.name}:logs` ? T.reading : T.logs),
                   app.kind === 'service' ? h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === `act:${app.kind}:${app.name}:stop`, onClick: () => { void doAction(app.kind, app.name, 'stop') } }, T.stop) : null,
                   app.kind !== 'java' ? h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === `act:${app.kind}:${app.name}:restart`, onClick: () => { void doAction(app.kind, app.name, 'restart') } }, busy === `act:${app.kind}:${app.name}:restart` ? '…' : T.restart) : null))))),
         output ? h('pre', { className: 'ops-pre' }, output) : null,
@@ -1137,6 +1157,15 @@ window.__ModuleLoader__.load({
               h('div', { className: sslResult.daysLeft !== null && sslResult.daysLeft < 15 ? 'ops-bad' : 'ops-sub', style: { fontSize: '12px' } },
                 sslResult.daysLeft === null ? T.noExpire : `${T.expireAt} ${sslResult.notAfter} · ${T.daysLeft} ${sslResult.daysLeft}`)) : null)))
 
+      const logChoices = (() => {
+        const apps = inv?.apps || []
+        const services = apps.filter(a => a.kind === 'service').map(a => a.name)
+        const pids = apps.filter(a => a.kind === 'java').map(a => `pid:${String(a.name).replace(/[^0-9]/g, '')}`)
+        const files = ['file:/var/log/syslog', 'file:/var/log/messages', 'file:/var/log/nginx/error.log',
+          'file:/var/log/nginx/access.log', 'file:/var/log/auth.log']
+        return [...services, ...pids, ...files]
+      })()
+
       const logsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
         h('div', { className: 'ops-card' },
@@ -1147,9 +1176,15 @@ window.__ModuleLoader__.load({
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'logs', onClick: () => { void loadLogs() } }, busy === 'logs' ? T.reading : T.load))),
           h('div', { className: 'ops-card-b' },
             h('div', { className: 'ops-chips' },
-              h('input', { className: 'ops-input', style: { flex: '1 1 320px' }, value: logSource, placeholder: T.logSource, onChange: e => setLogSource(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void loadLogs() } }),
+              h('input', {
+                className: 'ops-input', style: { flex: '1 1 320px' }, value: logSource, list: 'ops-log-sources',
+                placeholder: T.logSource, onChange: e => setLogSource(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter') void loadLogs() },
+              }),
+              h('datalist', { id: 'ops-log-sources' }, ...logChoices.map(o => h('option', { key: o, value: o }))),
               h('label', { className: 'ops-sub' }, T.lines,
                 h('input', { className: 'ops-input', type: 'number', min: 20, max: 1000, value: logLines, style: { width: '90px' }, onChange: e => setLogLines(Number(e.target.value)) }))),
+            h('p', { className: 'ops-sub', style: { margin: '0 0 8px', fontSize: '12px' } }, T.logHint),
             h('pre', { className: 'ops-pre', style: { maxHeight: '55vh' } }, logText || (busy === 'logs' ? T.reading : '')))))
 
       const filesView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },

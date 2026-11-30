@@ -99,6 +99,8 @@ Click a host from the overview; the left side has ten sub-pages:
 | **Tasks** | visual crontab editing |
 | **Deploy** | one-click job: git pull → build → restart → health check |
 
+**You do not have to remember log sources**: clicking the source field opens a list — a systemd unit (`nginx.service`), a java process (`pid:3154754`), or a log file (`file:/var/log/x.log`). For a java process the plugin finds the log itself: `journalctl -u` when the process belongs to a unit, otherwise the newest `.log` / `.out` file it has open. The resolved source is shown above the output.
+
 **Restart, stop, restore and rollback all ask for confirmation first.**
 
 ---
