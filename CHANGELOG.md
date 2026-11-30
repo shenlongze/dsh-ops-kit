@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5 — 2026-11-30
+
+- `jar:` 反查只认真正的 java 进程：`pgrep -f` 会同时匹到 ssh 包装 shell（`session-*.scope`），
+  现在逐个读 `/proc/<pid>/cmdline` 跳过非 java 命中，避免定位到错误的 pid。
+- journalctl 返回「No entries」时不再直接当成结果，而是回落到扫描进程打开的 `.log` / `.out` 文件。
+
 ## 0.3.4 — 2026-11-30
 
 修复「日志」页把过期 pid 误报成「没有日志」的问题：

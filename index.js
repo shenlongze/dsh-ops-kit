@@ -1697,7 +1697,7 @@ async function tailProcessLog(cfg, source, lines = 200) {
   if (raw.startsWith('jar:')) {
     const jar = raw.slice(4).trim()
     if (!/^[A-Za-z0-9._@/-]+$/.test(jar)) throw new Error('bad jar name')
-    const found = await ssh(cfg, `pgrep -f -- ${JSON.stringify(jar)} 2>/dev/null | head -1`, 20_000)
+    const found = await ssh(cfg, `for p in $(pgrep -f -- ${JSON.stringify(jar)} 2>/dev/null); do c=$(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null); case "$c" in *java*) echo "$p"; break;; esac; done`, 20_000)
     pid = Number(String(found.stdout || '').trim())
     if (!pid) {
       return {
@@ -1722,10 +1722,10 @@ async function tailProcessLog(cfg, source, lines = 200) {
 
   if (probed && probed !== '-' && !probed.startsWith('session-') && !probed.includes(' ')) {
     const res = await ssh(cfg, `journalctl -u ${probed} -n ${n} --no-pager 2>&1`, 25_000)
-    return {
-      host: cfg.name, source: raw, resolved: probed, via: 'journal',
-      ok: res.ok, lines: String(res.stdout || '').slice(0, 60_000),
-      error: res.ok ? '' : cleanStderr(res.stderr),
+    const body = String(res.stdout || '')
+    const meaningful = body.split('\n').filter(line => line.trim() && !line.startsWith('--')).length > 0
+    if (res.ok && meaningful) {
+      return { host: cfg.name, source: raw, resolved: probed, via: 'journal', ok: true, lines: body.slice(0, 60_000), error: '' }
     }
   }
 
