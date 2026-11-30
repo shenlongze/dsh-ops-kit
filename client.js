@@ -526,6 +526,11 @@ window.__ModuleLoader__.load({
         setBusy('logs')
         try {
           const data = await api(`tail?host=${encodeURIComponent(cHost || hosts[0]?.name)}&source=${encodeURIComponent(source)}&lines=${logLines}`, {}, timeoutFor('action'))
+          if (data.missing) {
+            setLogText(data.error || '')
+            void loadInv(cHost || hosts[0]?.name, true)
+            return
+          }
           const head = data.resolved ? `# ${data.via === 'journal' ? 'journalctl -u ' + data.resolved : data.resolved}\n\n` : ''
           setLogText(head + (data.lines || data.error || ''))
         } catch (e) { setLogText(String(e.message || e)) } finally { setBusy('') }
@@ -1081,7 +1086,7 @@ window.__ModuleLoader__.load({
                     disabled: busy === `act:${app.kind}:${app.name}:logs`,
                     onClick: () => {
                       if (app.kind === 'java') {
-                        const src = `pid:${String(app.name).replace(/[^0-9]/g, '')}`
+                        const src = app.jar ? `jar:${app.jar}` : `pid:${String(app.pid || app.name).replace(/[^0-9]/g, '')}`
                         setLogSource(src)
                         setDetailTab('logs')
                         void loadLogs(src)

@@ -1362,7 +1362,8 @@ async function discover(cfg) {
     ...docker.map(row => ({ kind: 'docker', name: row.name, status: row.status, ports: row.ports, config: null })),
     ...services.filter(name => !/^(systemd-|dbus|cron|crond|sshd|rsyslog|polkit|NetworkManager|auditd|tuned|chronyd|irqbalance|atd|rngd|rpcbind|gssproxy|firewalld|BT-FirewallServices|aegis|aliyun|cloudmonitor|getty|serial-getty|user@|postfix)/.test(name))
       .map(name => ({ kind: 'service', name, status: 'running', ports: '', config: configFor(name) })),
-    ...java.map(row => ({ kind: 'java', name: `java pid ${row.pid}`, status: row.uptime, ports: '', config: null })),
+    ...java.map(row => ({ kind: 'java', name: `java pid ${row.pid}`, status: row.uptime, ports: '', config: null,
+      pid: row.pid, jar: String(row.cmd || '').replace(/^.*-jar\s+/, '').replace(/\s.*$/, '').replace(/^.*\//, '') })),
   ]
   const portRows = lines('ports').filter(line => /^LISTEN/.test(line)).map(line => {
     const portMatch = line.match(/(?:\d{1,3}\.){3}\d{1,3}:(\d+)|\*:(\d+)|:(\d+)\s/)
@@ -1669,7 +1670,7 @@ async function killProcess(cfg, pid, signal = 'TERM') {
 async function tailLog(cfg, source, lines = 200) {
   const n = Math.min(Math.max(Number(lines) || 200, 20), 1000)
   const raw = String(source || '')
-  if (raw.startsWith('pid:')) return await tailProcessLog(cfg, Number(raw.slice(4)), n)
+  if (raw.startsWith('pid:') || raw.startsWith('jar:')) return await tailProcessLog(cfg, raw, n)
   let command
   if (raw.startsWith('file:')) {
     const path = raw.slice(5)
@@ -1688,16 +1689,41 @@ async function tailLog(cfg, source, lines = 200) {
  * Uses the owning systemd unit when there is one, otherwise tails the newest
  * .log/.out file the process actually has open.
  */
-async function tailProcessLog(cfg, pid, lines = 200) {
+async function tailProcessLog(cfg, source, lines = 200) {
   const n = Math.min(Math.max(Number(lines) || 200, 20), 1000)
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error('a valid pid is required')
+  const raw = String(source || '')
 
-  const unitRes = await ssh(cfg, `ps -o unit= -p ${pid} 2>/dev/null | tr -d ' \n'; true`, 20_000)
-  const unit = String(unitRes.stdout || '').trim()
-  if (unit && unit !== '-' && !unit.startsWith('session-') && !unit.includes(' ')) {
-    const res = await ssh(cfg, `journalctl -u ${unit} -n ${n} --no-pager 2>&1`, 25_000)
+  let pid = 0
+  if (raw.startsWith('jar:')) {
+    const jar = raw.slice(4).trim()
+    if (!/^[A-Za-z0-9._@/-]+$/.test(jar)) throw new Error('bad jar name')
+    const found = await ssh(cfg, `pgrep -f -- ${JSON.stringify(jar)} 2>/dev/null | head -1`, 20_000)
+    pid = Number(String(found.stdout || '').trim())
+    if (!pid) {
+      return {
+        host: cfg.name, source: raw, resolved: '', via: 'none', missing: true, ok: false, lines: '',
+        error: `没有找到正在运行 ${jar} 的进程。应用可能没在跑，或启动方式已变（不再带 -jar）。到「应用」页点「重新扫描」看看当前进程。`,
+      }
+    }
+  } else {
+    pid = Number(raw.slice(4))
+    if (!Number.isInteger(pid) || pid <= 0) throw new Error('a valid pid is required')
+  }
+
+  // One round trip: an existing pid's unit, or a marker when the pid is gone.
+  const probe = await ssh(cfg, `if [ -d /proc/${pid} ]; then ps -o unit= -p ${pid} 2>/dev/null | tr -d ' \\n'; else echo '__GONE__'; fi`, 20_000)
+  const probed = String(probe.stdout || '').trim()
+  if (probed === '__GONE__') {
     return {
-      host: cfg.name, source: `pid:${pid}`, resolved: unit, via: 'journal',
+      host: cfg.name, source: raw, resolved: '', via: 'none', missing: true, ok: false, lines: '',
+      error: `PID ${pid} 已经不存在了（应用可能重启过）。到「应用」页点「重新扫描」取最新的进程；如果这个应用会重启，改用 jar 名定位更稳。`,
+    }
+  }
+
+  if (probed && probed !== '-' && !probed.startsWith('session-') && !probed.includes(' ')) {
+    const res = await ssh(cfg, `journalctl -u ${probed} -n ${n} --no-pager 2>&1`, 25_000)
+    return {
+      host: cfg.name, source: raw, resolved: probed, via: 'journal',
       ok: res.ok, lines: String(res.stdout || '').slice(0, 60_000),
       error: res.ok ? '' : cleanStderr(res.stderr),
     }
@@ -1711,9 +1737,8 @@ async function tailProcessLog(cfg, pid, lines = 200) {
   const files = String(scan.stdout || '').split('\n').map(s => s.trim()).filter(f => f.startsWith('/'))
   if (files.length === 0) {
     return {
-      host: cfg.name, source: `pid:${pid}`, resolved: '', via: 'none',
-      ok: false, lines: '',
-      error: `PID ${pid} 既不是 systemd 服务，也没有打开 .log / .out 文件。请到「文件」页找到日志路径，再在来源里填 file:/var/log/xxx.log`,
+      host: cfg.name, source: raw, resolved: '', via: 'none', ok: false, lines: '',
+      error: `PID ${pid} 不是 systemd 服务，也没有打开 .log / .out 文件。请到「文件」页找到日志路径，再在来源里填 file:/var/log/xxx.log`,
     }
   }
 
@@ -1722,7 +1747,7 @@ async function tailProcessLog(cfg, pid, lines = 200) {
   const picked = String(newest.stdout || '').split('\n')[0].trim() || files[0]
   const res = await ssh(cfg, `tail -n ${n} ${JSON.stringify(picked)} 2>&1`, 25_000)
   return {
-    host: cfg.name, source: `pid:${pid}`, resolved: picked, via: 'file',
+    host: cfg.name, source: raw, resolved: picked, via: 'file',
     ok: res.ok, lines: String(res.stdout || '').slice(0, 60_000),
     error: res.ok ? '' : cleanStderr(res.stderr),
   }
@@ -3341,10 +3366,10 @@ export function apply(ctx) {
 
     asTool({
       name: 'ops_logs',
-      description: 'Last N lines from a systemd unit or a log file on a host. Use source "nginx.service" or "file:/var/log/nginx/error.log".',
+      description: 'Last N lines from a systemd unit, a log file, a bare pid or a java app. Use source "nginx.service", "file:/var/log/nginx/error.log", "pid:1234" for one process, or "jar:app.jar" to follow a java app across restarts.',
       parameters: {
         host: { type: 'string', description: 'host name from ops_hosts' },
-        source: { type: 'string', description: 'unit name, or file:/absolute/path' },
+        source: { type: 'string', description: 'unit name, file:/absolute/path, pid:<pid>, or jar:<jar name>' },
         lines: { type: 'number', description: 'line count; defaults to 200' },
       },
       async execute(args = {}) {
