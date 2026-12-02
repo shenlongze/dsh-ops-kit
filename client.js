@@ -31,6 +31,7 @@ window.__ModuleLoader__.load({
       check: '体检', remove: '移除', noHosts: '还没有服务器，先点「添加服务器」。',
       onboardTitle: '接入第一台服务器', onboardAdd: '添加服务器',
       uiMode: '界面模式', modeSimple: '简单模式（给非技术同事）', modePro: '专业模式（全部功能）',
+      switchToSimple: '切到简单模式', switchToPro: '切到专业模式',
       modeHint: '简单模式只看状态和三个自救按钮，隐藏监控图表、日志、终端、文件等技术页面。',
       simpleSub: '这里只看状态；出问题会提示你，需要技术细节再切到专业模式。',
       simpleReport: '把情况发给开发', reportCopied: '已复制，粘贴发给开发即可',
@@ -43,7 +44,8 @@ window.__ModuleLoader__.load({
       simpleStorage: '存储空间', storageFull: '已满', storageLow: '即将满', storageOk: '充足',
       simpleService: '业务服务', serviceOkText: '正常', serviceBadText: '有异常', serviceNone: '未配置监控',
       simpleUptime: '稳定运行', simpleChecked: '最近检查',
-      simpleActions: '我能做的', actionRecheck: '重新检查', actionClean: '清理缓存', actionRestartWeb: '重启网站服务',
+      simpleActions: '我能做的', actionRecheck: '重新检查', actionClean: '清理旧日志', actionRestartWeb: '重启网站服务',
+      cleanDetail: '会做三件事：把 systemd 日志压到最近 200MB、删除 /var/log 下 7 天前的压缩和轮转日志。不会动业务数据、数据库和配置。',
       actionRestartHint: '会短暂中断网站访问约 5 秒',
       recentAlerts: '最近提醒', alertAck: '知道了', acked: '已知悉', noAlerts: '没有新的提醒', simpleWeb: '网站', simpleData: '数据存储',
       auditTitle: '操作记录', auditEmpty: '还没有操作记录',
@@ -1239,11 +1241,12 @@ window.__ModuleLoader__.load({
       }
 
       const cleanupHost = async (name) => {
-        if (!window.confirm(`${T.cleanup}: ${name}?`)) return
+        if (!window.confirm(`${T.cleanup}：${name}\n${T.cleanDetail || ''}`)) return
         setBusy('clean:' + name)
         try {
           const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: name, confirm: true }) }, timeoutFor('action') * 2)
           setNotice(data.ok ? `${T.freed} ${data.before}% → ${data.after}%` : (data.error || 'failed'))
+          if (uiMode === 'simple') setHostCtx(name, { phase: data.ok ? 'ok' : 'fail', message: data.ok ? `磁盘已从 ${data.before}% 降到 ${data.after}%` : (data.error || T.stillBad) })
           setTimeout(() => setNotice(''), 4000)
         } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
       }
@@ -1475,6 +1478,12 @@ window.__ModuleLoader__.load({
         h('div', { className: 'ops-card-b' },
           ...(T.onboardSteps || []).map((step, index) => h('div', { key: index, style: { fontSize: '13px', lineHeight: 1.9 } }, step)),
           h('p', { className: 'ops-sub', style: { margin: '8px 0 0' } }, T.onboardNote)))
+
+      const switchMode = async (next) => {
+        setUiMode(next)
+        if (next === 'simple') { setDetailHost(null); setTab(0) }
+        try { await api('config', { method: 'POST', body: JSON.stringify({ uiMode: next }) }, 15_000) } catch (e) { setError(String(e.message || e)) }
+      }
 
       const ackAlert = async (alert) => {
         try {
@@ -3240,6 +3249,11 @@ const termKey = (event) => {
           h('p', { className: 'ops-sub' }, detailHost ? '这台服务器的全部信息' : (uiMode === 'simple' ? T.simpleSub : T.sub))),
         h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } },
           busy ? h('span', { className: 'ops-dim' }, '⏳ ' + (busy === 'scan' ? T.rescanning : T.loading)) : null,
+          h('button', {
+            className: 'ops-btn ops-btn-sm',
+            title: T.modeHint,
+            onClick: () => { void switchMode(uiMode === 'simple' ? 'pro' : 'simple') },
+          }, uiMode === 'simple' ? T.switchToPro : T.switchToSimple),
           detailHost
             ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { setDetailHost(null); void loadBase() } }, '← 返回所有服务器')
             : h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadBase(); if (detailHost) void loadInv(cHost || detailHost, true) } }, T.refresh)))

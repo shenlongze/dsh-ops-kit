@@ -612,7 +612,7 @@ function createApiHandler({ connection } = {}) {
         const body = (await readBody(req)) || {}
         if (body.confirm !== true) { sendJson(res, 400, { error: 'cleanup needs confirm=true' }); return }
         const cfg = pickHost(await loadHosts(), body.host)
-        sendJson(res, 200, await audited(cfg, '清理磁盘', 'journal/日志/缓存', () => cleanupDisk(cfg)))
+        sendJson(res, 200, await audited(cfg, '清理旧日志', 'journal 保留 200MB；删除 7 天前的轮转日志', () => cleanupDisk(cfg)))
         return
       }
 
@@ -1622,8 +1622,8 @@ async function cleanupDisk(cfg) {
   const command = [
     'before=$(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')',
     'journalctl --vacuum-size=200M >/dev/null 2>&1 || true',
-    'find /var/log -maxdepth 1 -type f \\( -name "*.gz" -o -name "*.old" -o -name "*.1" \\) -mtime +7 -delete 2>/dev/null || true',
-    'for f in /var/log/messages-* /var/log/secure-* /var/log/maillog-* /var/log/cron-*; do [ -f "$f" ] && truncate -s 0 "$f"; done 2>/dev/null || true',
+    // Only rotated files older than a week; never truncate a live or recent log.
+    'find /var/log -maxdepth 1 -type f \\( -name "*.gz" -o -name "*.old" -o -name "*.1" -o -name "messages-*" -o -name "secure-*" -o -name "maillog-*" -o -name "cron-*" \\) -mtime +7 -delete 2>/dev/null || true',
     'after=$(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')',
     'echo "DISK_BEFORE $before"; echo "DISK_AFTER $after"; df -h / | tail -1',
   ].join('; ')

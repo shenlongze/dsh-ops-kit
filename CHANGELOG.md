@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- "清理缓存" was mislabelled: it only ever touched logs. The button is now
+  "清理旧日志", the confirmation spells out what is removed, and cleanup no longer
+  truncates recent messages-/secure- logs — it only deletes rotated files older
+  than 7 days (journal is vacuumed to 200 MB). Simple mode shows the disk change
+  (e.g. 96% → 55%).
 - Simple mode closure: each failing row now carries a plain-language suggestion
   ("网站服务异常，可以先尝试重启网站服务") with the matching button; restart runs
   → re-checks the monitor automatically → shows 已恢复 / 仍然异常; every failing
