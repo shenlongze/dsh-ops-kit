@@ -1074,6 +1074,65 @@ function createApiHandler({ connection } = {}) {
         return
       }
 
+      if (route === 'services' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, { host: cfg.name, services: await servicesFor(cfg.name) })
+        return
+      }
+
+      if (route === 'services' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        const all = await loadServices()
+        if (body.action === 'remove') {
+          all.services = all.services.filter(item => item.id !== body.id)
+          await saveServices(all)
+          sendJson(res, 200, { host: cfg.name, services: await servicesFor(cfg.name) })
+          return
+        }
+        const ids = Array.isArray(body.ids) ? body.ids.filter(Boolean) : []
+        if (ids.length === 0) { sendJson(res, 400, { error: 'select at least one monitor' }); return }
+        const service = { id: body.id || `s${Date.now().toString(36)}`, host: cfg.name, name: String(body.name || '业务服务').slice(0, 40), ids }
+        all.services = body.id ? all.services.map(item => item.id === body.id ? { ...item, ...service } : item) : [...all.services, service]
+        await saveServices(all)
+        sendJson(res, 200, { host: cfg.name, services: await servicesFor(cfg.name) })
+        return
+      }
+
+      if (route === 'maintenance' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        const state = await loadState()
+        sendJson(res, 200, { host: cfg.name, until: state.maintenance?.[cfg.name] ?? null })
+        return
+      }
+
+      if (route === 'maintenance' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        const state = await loadState()
+        const maintenance = { ...(state.maintenance ?? {}) }
+        const minutes = Number(body.minutes) || 0
+        if (minutes > 0) maintenance[cfg.name] = new Date(Date.now() + minutes * 60_000).toISOString()
+        else delete maintenance[cfg.name]
+        await patchState({ maintenance })
+        sendJson(res, 200, { host: cfg.name, until: maintenance[cfg.name] ?? null })
+        return
+      }
+
+      if (route === 'ack' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        const all = await loadMonitors()
+        const monitor = (all[cfg.name] || []).find(item => item.id === body.id)
+        if (!monitor) { sendJson(res, 404, { error: 'monitor not found' }); return }
+        if (body.ack === false) { delete monitor.acked; delete monitor.mutedUntil }
+        else if (body.minutes) monitor.mutedUntil = new Date(Date.now() + Number(body.minutes) * 60_000).toISOString()
+        else monitor.acked = true
+        await saveMonitors(all)
+        sendJson(res, 200, { host: cfg.name, id: monitor.id, acked: monitor.acked === true, mutedUntil: monitor.mutedUntil ?? null })
+        return
+      }
+
       sendJson(res, 404, { error: 'not found' })
     } catch (error) {
       sendJson(res, 500, { error: error?.message ?? String(error) })
@@ -2433,6 +2492,45 @@ async function applyTemplate(template, hosts) {
   return { template: template.name, results }
 }
 
+
+/* ---------- business services (a few checks presented as one) ---------- */
+
+async function loadServices() {
+  const data = await loadJsonFile('services.json', { services: [] })
+  return Array.isArray(data.services) ? data : { services: [] }
+}
+
+async function saveServices(all) {
+  await saveJsonFile('services.json', all)
+}
+
+const LEVEL_RANK = { ok: 0, unknown: 1, warn: 2, crit: 3 }
+
+function monitorLevelFor(monitor) {
+  if (!monitor?.last) return 'unknown'
+  const interval = Math.max(1, Number(monitor.intervalMinutes) || 5) * 60_000
+  if (Date.now() - new Date(monitor.last.at || 0).getTime() > interval * 3) return 'unknown'
+  if (monitor.lastOk === true) return 'ok'
+  return monitor.last.level || 'crit'
+}
+
+/** Services for one host with their worst member state. */
+async function servicesFor(host) {
+  const all = await loadServices()
+  const monitorsAll = await loadMonitors()
+  const list = (monitorsAll[host] || [])
+  return all.services.filter(service => service.host === host).map(service => {
+    const members = list.filter(monitor => service.ids.includes(monitor.id))
+    const levels = members.map(monitorLevelFor)
+    const worst = levels.reduce((acc, level) => (LEVEL_RANK[level] > LEVEL_RANK[acc] ? level : acc), 'ok')
+    return {
+      ...service,
+      level: members.length ? worst : 'unknown',
+      members: members.map(monitor => ({ id: monitor.id, label: monitor.label || monitor.target, level: monitorLevelFor(monitor), detail: monitor.last?.detail || '' })),
+    }
+  })
+}
+
 export const __monitors = { runMonitor, runMonitorPass }
 
 export const __files = { readTextFile, writeTextFile, fsAction, listDir, uploadStatus, uploadChunk, uploadFinish, downloadChunk }
@@ -2762,6 +2860,14 @@ async function runMonitorPass(force = false) {
         }
         await saveMonitors(all)
         continue
+      } else if (state.monitorSuppressed?.[cfg.name]) {
+        changed.push({
+          at: new Date().toISOString(), level: 'info', kind: 'recovered', host: cfg.name,
+          message: '主机恢复可达，监控项恢复检查',
+        })
+        const nextSuppressed = { ...(state.monitorSuppressed ?? {}) }
+        delete nextSuppressed[cfg.name]
+        await patchState({ monitorSuppressed: nextSuppressed })
       }
 
       for (const monitor of list) {
@@ -3237,7 +3343,21 @@ async function dispatchAlerts(alerts) {
   const state = await loadState()
   const delivered = state.delivered ?? {}
   const now = Date.now()
+  const maintenance = state.maintenance ?? {}
+  const monitorsAll = await loadMonitors()
+  const mutedKeys = new Set()
+  for (const [hostName, list] of Object.entries(monitorsAll)) {
+    for (const monitor of list) {
+      if (!monitor) continue
+      const muted = monitor.mutedUntil && new Date(monitor.mutedUntil).getTime() > now
+      const acked = monitor.acked === true && monitor.lastOk === false
+      if (muted || acked) mutedKeys.add(`${hostName}:${monitor.label || monitor.type + ' ' + monitor.target}`)
+    }
+  }
   const fresh = list.filter(alert => {
+    const hostMuted = maintenance[alert.host] && new Date(maintenance[alert.host]).getTime() > now
+    if (hostMuted) return false
+    if (alert.kind === 'monitor' && [...mutedKeys].some(key => key.split(':')[0] === alert.host && alert.message.startsWith(key.slice(alert.host.length + 1)))) return false
     const key = `${alert.host}:${alert.level}:${alert.message}`.slice(0, 200)
     if (delivered[key] && now - delivered[key] < 10 * 60_000) return false
     delivered[key] = now
@@ -3758,6 +3878,75 @@ export function apply(ctx) {
         const job = list.find(item => item.id === args.id)
         if (!job) throw new Error('deploy job not found')
         return runDeploy(cfg, job)
+      },
+    }),
+
+    asTool({
+      name: 'ops_maintenance',
+      description: 'Put one host into maintenance for N minutes (0 ends it). Alerts are still recorded but not delivered while maintenance is active.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        minutes: { type: 'number', description: 'duration in minutes; 0 ends maintenance' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        const state = await loadState()
+        const maintenance = { ...(state.maintenance ?? {}) }
+        const minutes = Number(args.minutes) || 0
+        if (minutes > 0) maintenance[cfg.name] = new Date(Date.now() + minutes * 60_000).toISOString()
+        else delete maintenance[cfg.name]
+        await patchState({ maintenance })
+        return { host: cfg.name, until: maintenance[cfg.name] ?? null }
+      },
+    }),
+
+    asTool({
+      name: 'ops_ack',
+      description: 'Acknowledge a failing monitor (stop repeat notifications until it recovers), or mute it for N minutes, or clear both.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        id: { type: 'string', description: 'monitor id' },
+        minutes: { type: 'number', description: 'mute for N minutes instead of acknowledging' },
+        clear: { type: 'boolean', description: 'clear the acknowledgement and mute' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        const all = await loadMonitors()
+        const monitor = (all[cfg.name] || []).find(item => item.id === args.id)
+        if (!monitor) throw new Error('monitor not found')
+        if (args.clear) { delete monitor.acked; delete monitor.mutedUntil }
+        else if (args.minutes) monitor.mutedUntil = new Date(Date.now() + Number(args.minutes) * 60_000).toISOString()
+        else monitor.acked = true
+        await saveMonitors(all)
+        return { host: cfg.name, id: monitor.id, acked: monitor.acked === true, mutedUntil: monitor.mutedUntil ?? null }
+      },
+    }),
+
+    asTool({
+      name: 'ops_services',
+      description: 'Business services for a host: a few monitors presented as one state. List, create from monitor ids, or remove.',
+      parameters: {
+        host: { type: 'string', description: 'host name from ops_hosts' },
+        action: { type: 'string', enum: ['list', 'create', 'remove'], description: 'defaults to list' },
+        id: { type: 'string', description: 'service id for remove' },
+        name: { type: 'string', description: 'service name, e.g. 网站' },
+        ids: { type: 'array', items: { type: 'string' }, description: 'monitor ids that make up the service' },
+      },
+      async execute(args = {}) {
+        const cfg = pickHost(await loadHosts(), args.host)
+        const all = await loadServices()
+        if ((args.action ?? 'list') === 'list') return { host: cfg.name, services: await servicesFor(cfg.name) }
+        if (args.action === 'remove') {
+          all.services = all.services.filter(item => item.id !== args.id)
+          await saveServices(all)
+          return { host: cfg.name, services: await servicesFor(cfg.name) }
+        }
+        const ids = Array.isArray(args.ids) ? args.ids.filter(Boolean) : []
+        if (ids.length === 0) throw new Error('ids is required')
+        const service = { id: `s${Date.now().toString(36)}`, host: cfg.name, name: String(args.name || '业务服务').slice(0, 40), ids }
+        all.services = [...all.services, service]
+        await saveServices(all)
+        return { host: cfg.name, services: await servicesFor(cfg.name) }
       },
     }),
 

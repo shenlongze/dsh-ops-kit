@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Maintenance windows per host (30 min / 2 h / end) — alerts are still recorded
+  but not delivered while active.
+- Acknowledge a failing monitor (no repeat notifications until it recovers) or
+  mute it for an hour; recovery always notifies, and a returning host sends one
+  "host reachable again" message.
+- Business services: group a few monitors into one state ("网站"), shown as a
+  card with the worst member level. `ops_services` tool.
 - Discovery suggests monitors from the inventory (services, listening ports,
   nginx server_name) and adds them in one click, skipping duplicates.
 - Monitor templates: save the current host's monitors as a named template, then

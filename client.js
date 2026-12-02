@@ -84,6 +84,10 @@ window.__ModuleLoader__.load({
       monLast: '最近', monNever: '未检查', monEdit: '编辑', monSave: '保存修改', monCancel: '取消',
       monWarn: '警告', monCrit: '严重', monUnknown: '未知（数据过期或未检查）', monStale: '数据过期',
       suggest: '自动发现 → 建议监控', suggestAll: '全部加入', suggestAdd: '加入监控', suggestNone: '没有新的建议（都已经在监控里）',
+      maintenance: '维护', maintenanceOn: '维护中，不发送通知', maintenance30: '维护 30 分钟', maintenance120: '维护 2 小时', maintenanceOff: '结束维护',
+      ack: '确认', ackHint: '已确认，不再重复通知', mute1h: '静音 1 小时', mutedUntil: '静音到',
+      services: '业务服务', serviceNew: '新建业务服务', serviceName: '业务服务名称', serviceEmpty: '还没有业务服务。可以把几个监控合成一个"网站"看。',
+      serviceRemove: '删除服务', serviceMembers: '包含监控',
       templates: '监控模板', templateApplyHere: '应用到本机', templateApplyAll: '应用到全部主机', templateSave: '保存当前为模板',
       templateName: '模板名称', templateDelete: '删除模板', templateNone: '还没有模板', templateApplied: '已应用',
       templateCreated: '已创建', templateSkipped: '已存在，跳过',
@@ -186,6 +190,10 @@ window.__ModuleLoader__.load({
       monLast: 'last', monNever: 'never', monEdit: 'Edit', monSave: 'Save', monCancel: 'Cancel',
       monWarn: 'Warning', monCrit: 'Critical', monUnknown: 'Unknown (stale or never checked)', monStale: 'stale',
       suggest: 'Discovered → suggested monitors', suggestAll: 'Add all', suggestAdd: 'Add', suggestNone: 'Nothing new to add',
+      maintenance: 'Maintenance', maintenanceOn: 'In maintenance — no notifications', maintenance30: 'Mute 30 min', maintenance120: 'Mute 2 h', maintenanceOff: 'End maintenance',
+      ack: 'Acknowledge', ackHint: 'Acknowledged, no repeat', mute1h: 'Mute 1 h', mutedUntil: 'muted until',
+      services: 'Business services', serviceNew: 'New service', serviceName: 'Service name', serviceEmpty: 'No business services yet. Group a few monitors into one "website" state.',
+      serviceRemove: 'Remove service', serviceMembers: 'Monitors',
       templates: 'Templates', templateApplyHere: 'Apply here', templateApplyAll: 'Apply to all hosts', templateSave: 'Save as template',
       templateName: 'Template name', templateDelete: 'Delete template', templateNone: 'No templates yet', templateApplied: 'applied',
       templateCreated: 'created', templateSkipped: 'already watched',
@@ -498,6 +506,9 @@ window.__ModuleLoader__.load({
       const [monEditId, setMonEditId] = React.useState('')
       const [monDialog, setMonDialog] = React.useState(null)
       const [templates, setTemplates] = React.useState([])
+      const [services, setServices] = React.useState([])
+      const [maintenanceUntil, setMaintenanceUntil] = React.useState(null)
+      const [p2Busy, setP2Busy] = React.useState('')
       const [templateId, setTemplateId] = React.useState('')
       const [monBusy, setMonBusy] = React.useState('')
       const [health, setHealth] = React.useState(null)
@@ -1739,6 +1750,53 @@ const termKey = (event) => {
         } catch (e) { setError(String(e.message || e)) }
       }
 
+      const loadServicesUi = async (host) => {
+        try { const data = await api(`services?host=${encodeURIComponent(host)}`, {}, 30_000); setServices(data.services || []) } catch { setServices([]) }
+      }
+
+      const loadMaintenance = async (host) => {
+        try { const data = await api(`maintenance?host=${encodeURIComponent(host)}`, {}, 20_000); setMaintenanceUntil(data.until || null) } catch { setMaintenanceUntil(null) }
+      }
+
+      const setMaintenanceUi = async (minutes) => {
+        setP2Busy('maint')
+        try {
+          const data = await api('maintenance', { method: 'POST', body: JSON.stringify({ host: dhost(), minutes }) }, 20_000)
+          setMaintenanceUntil(data.until || null)
+          setNotice(minutes ? `${T.maintenanceOn}（${minutes} 分钟）` : T.maintenanceOff)
+          setTimeout(() => setNotice(''), 3000)
+        } catch (e) { setError(String(e.message || e)) } finally { setP2Busy('') }
+      }
+
+      const createServiceUi = async () => {
+        if (monitors.length === 0) return
+        const name = window.prompt(T.serviceName, '网站')
+        if (!name) return
+        setP2Busy('svc')
+        try {
+          const data = await api('services', { method: 'POST', body: JSON.stringify({ host: dhost(), name, ids: monitors.map(item => item.id) }) }, 30_000)
+          setServices(data.services || [])
+        } catch (e) { setError(String(e.message || e)) } finally { setP2Busy('') }
+      }
+
+      const removeServiceUi = async (id) => {
+        if (!window.confirm(T.serviceRemove + '?')) return
+        try {
+          const data = await api('services', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'remove', id }) }, 20_000)
+          setServices(data.services || [])
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const ackMonitorUi = async (id, minutes) => {
+        setP2Busy('ack:' + id)
+        try {
+          await api('ack', { method: 'POST', body: JSON.stringify({ host: dhost(), id, minutes }) }, 20_000)
+          await loadMonitors(dhost())
+          setNotice(minutes ? T.mute1h : T.ackHint)
+          setTimeout(() => setNotice(''), 3000)
+        } catch (e) { setError(String(e.message || e)) } finally { setP2Busy('') }
+      }
+
       const loadTemplatesUi = async () => {
         try { const data = await api('templates', {}, 20_000); setTemplates(data.templates || []) } catch { setTemplates([]) }
       }
@@ -2018,6 +2076,8 @@ const termKey = (event) => {
         setFsSel(null)
         void loadMonitors(name)
         void loadTemplatesUi()
+        void loadServicesUi(name)
+        void loadMaintenance(name)
         void loadHealth(name)
         void loadCerts(name)
       }
@@ -2419,6 +2479,25 @@ const termKey = (event) => {
 
       const levelDot = (level) => `ops-dot ${level === 'ok' ? 'ok' : level === 'crit' ? 'bad' : level === 'warn' ? 'warn' : ''}`
 
+      const servicesCard = h('div', { className: 'ops-card' },
+        h('div', { className: 'ops-card-h' },
+          h('span', null, T.services, services.length ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, String(services.length)) : null),
+          h('button', {
+            className: 'ops-btn ops-btn-primary ops-btn-sm',
+            disabled: monitors.length === 0 || p2Busy === 'svc',
+            onClick: () => { void createServiceUi() },
+          }, T.serviceNew)),
+        h('div', { className: 'ops-card-b' },
+          services.length === 0
+            ? h('p', { className: 'ops-empty' }, T.serviceEmpty)
+            : h('div', null, ...services.map(service => h('div', { key: service.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.6fr auto' } },
+                h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+                  h('i', { className: levelDot(service.level) }),
+                  h('span', { className: 'ops-name' }, service.name)),
+                h('span', { className: 'ops-dim' }, `${T.serviceMembers}: ${service.members.map(member => member.label).join('、') || '—'}`),
+                h('span', { style: { display: 'flex', justifyContent: 'flex-end' } },
+                  h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeServiceUi(service.id) } }, T.serviceRemove)))))))
+
       const monitorsCard = h('div', { className: 'ops-card' },
         h('div', { className: 'ops-card-h' },
           h('span', null, T.monitors, monitors.length ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, String(monitors.length)) : null),
@@ -2437,7 +2516,17 @@ const termKey = (event) => {
                   monitor.last
                     ? `${monitor.last.detail} · ${fmt(monitor.last.at)}${monitorLevel(monitor) === 'unknown' ? ' · ' + T.monStale : ''}`
                     : T.monNever),
-                h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
+                h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' } },
+                  monitor.acked ? h('span', { className: 'ops-chip' }, T.ack) : null,
+                  monitor.mutedUntil && new Date(monitor.mutedUntil).getTime() > Date.now()
+                    ? h('span', { className: 'ops-chip' }, `${T.mutedUntil} ${fmt(monitor.mutedUntil)}`)
+                    : null,
+                  monitorLevel(monitor) !== 'ok' && !monitor.acked
+                    ? h('button', { className: 'ops-btn ops-btn-sm', disabled: p2Busy === 'ack:' + monitor.id, onClick: () => { void ackMonitorUi(monitor.id) } }, T.ack)
+                    : null,
+                  monitorLevel(monitor) !== 'ok' && !(monitor.mutedUntil && new Date(monitor.mutedUntil).getTime() > Date.now())
+                    ? h('button', { className: 'ops-btn ops-btn-sm', disabled: p2Busy === 'ack:' + monitor.id, onClick: () => { void ackMonitorUi(monitor.id, 60) } }, T.mute1h)
+                    : null,
                   h('button', { className: 'ops-btn ops-btn-sm', disabled: monBusy === 'test:' + monitor.id, onClick: () => { void testMonitor(monitor.id) } }, T.monCheck),
                   h('button', { className: 'ops-btn ops-btn-sm', onClick: () => editMonitor(monitor) }, T.monEdit),
                   h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeMonitor(monitor.id) } }, T.monRemove))))),
@@ -2535,6 +2624,15 @@ const termKey = (event) => {
                 h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void askAi(host.name, '') } }, T.diagnose),
                 h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDetailTab('logs') }, T.tabs[5]),
                 h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDetailTab('terminal') }, T.tabs[7]),
+                maintenanceUntil && new Date(maintenanceUntil).getTime() > Date.now()
+                  ? h('span', { className: 'ops-chip ops-warn' }, `${T.maintenanceOn} · ${fmt(maintenanceUntil)}`)
+                  : null,
+                maintenanceUntil && new Date(maintenanceUntil).getTime() > Date.now()
+                  ? h('button', { className: 'ops-btn ops-btn-sm', disabled: p2Busy === 'maint', onClick: () => { void setMaintenanceUi(0) } }, T.maintenanceOff)
+                  : h('button', { className: 'ops-btn ops-btn-sm', disabled: p2Busy === 'maint', onClick: () => { void setMaintenanceUi(30) } }, T.maintenance30),
+                maintenanceUntil && new Date(maintenanceUntil).getTime() > Date.now()
+                  ? null
+                  : h('button', { className: 'ops-btn ops-btn-sm', disabled: p2Busy === 'maint', onClick: () => { void setMaintenanceUi(120) } }, T.maintenance120),
                 h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadBase(); void testHost(host.name) } }, T.test),
                 (sample?.disk ?? 0) >= 85
                   ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void cleanupHost(host.name) } }, T.cleanup)
@@ -2546,6 +2644,7 @@ const termKey = (event) => {
           healthCard,
           certsCard,
           monitorsCard,
+          servicesCard,
           diag && diag.host === host.name ? diagView : null)
       })()
 
