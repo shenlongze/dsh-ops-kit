@@ -1,6 +1,6 @@
 {
   "name": "dsh-ops-kit",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Server operations kit for DeepSeek Harness: server cards, health charts, config browser, app manager and plain-language AI diagnosis — over SSH, no agent install.",
   "license": "MIT",
   "type": "module",
@@ -39,6 +39,7 @@
     "ai-diagnosis"
   ],
   "engines": {
+    "dsh": ">=0.2.1-rc.4",
     "node": "^22.19.0 || >=24.0.0"
   },
   "dsh": {

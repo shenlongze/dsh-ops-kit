@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.6 — 2026-12-02
+
+- Declare `engines.dsh` (`>=0.2.1-rc.4`) and `engines.node`, so the plugin
+  catalog can show a host-compatibility verdict instead of "undeclared".
+
 ## 0.3.5 — 2026-11-30
 
 - `jar:` 反查只认真正的 java 进程：`pgrep -f` 会同时匹到 ssh 包装 shell（`session-*.scope`），
