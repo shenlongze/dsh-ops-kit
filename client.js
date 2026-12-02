@@ -29,6 +29,30 @@ window.__ModuleLoader__.load({
       cleanup: '清理日志', cleaning: '清理中…', freed: '磁盘已从',
       cpu: 'CPU', mem: '内存', disk: '磁盘', load: '负载',
       check: '体检', remove: '移除', noHosts: '还没有服务器，先点「添加服务器」。',
+      onboardTitle: '接入第一台服务器', onboardAdd: '添加服务器',
+      onboardSteps: [
+        '① 在「设置」里填服务器 IP、SSH 用户（一般是 root）',
+        '② 用密码或密钥登录——本机已有密钥的话通常自动可用',
+        '③ 点「测试连接」，能通就会出现在概览里',
+      ],
+      onboardNote: '被管理的服务器上不需要安装任何东西。',
+      hintMonitor: '看 CPU、内存、磁盘、网络随时间的变化。悬停图表能看具体数值。',
+      hintConfig: '只读查看这台机器开着哪些端口、跑着哪些服务。',
+      hintApps: '这里列出跑着的服务，可以重启、看日志、看配置文件。',
+      hintLogs: '选一个日志来源，只看错误或某个关键字。',
+      hintFiles: '像文件管理器一样浏览服务器：上传下载、编辑、改权限、压缩解压。',
+      hintTerminal: '直接连上服务器敲命令，和用 SSH 客户端一样。',
+      hintBackups: '把数据库或目录打包存在服务器上，需要时一键恢复。',
+      hintCron: '让服务器定时执行一条命令，比如每天凌晨备份。',
+      hintDeploy: '拉代码 → 构建 → 重启 → 检查，失败自动回滚上一个版本。',
+      deployExample: '示例：目录 /opt/app；构建 mvn -q -DskipTests package；重启 systemctl restart app；健康检查 https://你的域名/',
+      tipLoad: '过去 1/5/15 分钟的平均任务数，超过 CPU 核数说明在排队',
+      tipSwap: '内存不够时借用的磁盘空间，长期偏高说明内存紧张',
+      tipTcp: '当前建立的 TCP 连接数',
+      tipHealth: '综合磁盘、内存、服务、证书、备份算出的 0-100 分',
+      tipKeep: '最多保留几份备份，旧的会自动删除',
+      tipPort: '地址:端口，例如 127.0.0.1:3306',
+      tipService: '系统服务名，例如 nginx.service',
       hours: '范围', h1: '1 小时', h6: '6 小时', h24: '24 小时', d3: '3 天',
       noData: '还没有采样数据，等下一次巡检（每 5 分钟一次）。',
       ports: '端口', services: '服务', containers: '容器', nginx: '网站', java: 'Java 进程', cron: '定时任务', mounts: '磁盘挂载',
@@ -1394,8 +1418,19 @@ window.__ModuleLoader__.load({
             diag.result.hint ? h('p', { className: 'ops-warn', style: { fontSize: '12px', margin: '8px 0 0' } }, diag.result.hint) : null) : null))
         : null
 
+      const onboardingView = h('div', { className: 'ops-card' },
+        h('div', { className: 'ops-card-h' },
+          h('span', null, T.onboardTitle),
+          h('button', {
+            className: 'ops-btn ops-btn-primary ops-btn-sm',
+            onClick: () => { setTab(2); setAdding(true) },
+          }, T.onboardAdd)),
+        h('div', { className: 'ops-card-b' },
+          ...(T.onboardSteps || []).map((step, index) => h('div', { key: index, style: { fontSize: '13px', lineHeight: 1.9 } }, step)),
+          h('p', { className: 'ops-sub', style: { margin: '8px 0 0' } }, T.onboardNote)))
+
       const overviewView = hosts.length === 0
-        ? h('p', { className: 'ops-empty' }, T.noHosts)
+        ? onboardingView
         : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
             diagView,
             summaryStrip,
@@ -1434,19 +1469,22 @@ window.__ModuleLoader__.load({
 
       const monitorSummary = h('div', null,
         h('div', { className: 'ops-cards' },
-          h('div', { className: 'ops-num' }, h('b', null, `${pct(lastSample?.cpu)}${''}`), h('span', null, T.cpu, trendValue('cpu'))),
+          h('div', { className: 'ops-num' }, h('b', null, `${pct(lastSample?.cpu)}${''}`), h('span', { title: T.tipLoad }, T.cpu, trendValue('cpu'))),
           h('div', { className: 'ops-num' }, h('b', null, pct(lastSample?.mem)), h('span', null, T.mem, trendValue('mem'))),
           h('div', { className: 'ops-num' }, h('b', null, pct(lastSample?.disk)), h('span', null, T.disk, trendValue('disk'))),
-          h('div', { className: 'ops-num' }, h('b', null, lastSample?.load1 !== null && lastSample?.load1 !== undefined ? String(lastSample.load1) : '—'), h('span', null, '负载（1 分钟）', trendValue('load1', '')))),
+          h('div', { className: 'ops-num' }, h('b', null, lastSample?.load1 !== null && lastSample?.load1 !== undefined ? String(lastSample.load1) : '—'), h('span', { title: T.tipLoad }, '负载（1 分钟）', trendValue('load1', '')))),
         h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
           h('span', { className: 'ops-dim' }, `负载 ${lastSample?.load1 ?? '—'} / ${lastSample?.load5 ?? '—'} / ${lastSample?.load15 ?? '—'}`),
           h('span', { className: 'ops-dim' }, `进程 ${lastSample?.procs ?? '—'}`),
-          h('span', { className: 'ops-dim' }, `TCP ${lastSample?.tcp ?? '—'}`),
-          h('span', { className: 'ops-dim' }, `Swap ${lastSample?.swap ?? '—'}%`),
+          h('span', { className: 'ops-dim', title: T.tipTcp }, `TCP ${lastSample?.tcp ?? '—'}`),
+          h('span', { className: 'ops-dim', title: T.tipSwap }, `Swap ${lastSample?.swap ?? '—'}%`),
           h('span', { className: 'ops-dim' }, `已运行 ${uptimeText}`),
           h('span', { className: 'ops-chip' }, `最近采样 ${lastAt}`)))
 
+      const viewHint = (text) => h('p', { className: 'ops-sub', style: { margin: 0, fontSize: '12.5px' } }, text)
+
       const monitorView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        viewHint(T.hintMonitor),
         h('div', { className: 'ops-chips' },
           detailHost ? null : hostPicker(mHost, setMHost),
           h('span', { className: 'ops-chip' }, T.hours),
@@ -1481,6 +1519,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'ops-mono', title: String(row) }, render ? render(row) : String(row))))))
 
       const configView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        viewHint(T.hintConfig),
         h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost)),
           h('button', { className: 'ops-btn ops-btn-sm', disabled: busy === 'scan', onClick: () => { void loadInv(cHost || hosts[0]?.name, true) } }, busy === 'scan' ? T.rescanning : T.rescan)),
         inv ? h('div', { className: 'ops-grid2' },
@@ -1538,6 +1577,7 @@ window.__ModuleLoader__.load({
       })()
 
       const appsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        viewHint(T.hintApps),
         h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost)),
           h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadInv(cHost || hosts[0]?.name, true) } }, busy === 'scan' ? T.rescanning : T.rescan)),
         h('div', { className: 'ops-card' },
@@ -1722,6 +1762,7 @@ window.__ModuleLoader__.load({
       }
 
       const logsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        viewHint(T.hintLogs),
         h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.logs),
@@ -2248,6 +2289,7 @@ const termKey = (event) => {
       }
 
       const filesView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+        viewHint(T.hintFiles),
         h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
         h('div', { className: 'ops-fm' },
           h('div', { className: 'ops-fm-tree' },
@@ -2354,6 +2396,7 @@ const termKey = (event) => {
         : ['df -h', 'free -h', 'uptime', 'systemctl --failed', 'docker ps', 'tail -n 30 /var/log/messages']
 
       const terminalView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+        viewHint(T.hintTerminal),
         h('div', { className: 'ops-chips' },
           (detailHost ? null : hostPicker(cHost, setCHost)),
           term?.id
@@ -2611,6 +2654,7 @@ const termKey = (event) => {
               h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeHost(host.name) } }, T.remove))))))
 
       const backupView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        viewHint(T.hintBackups),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.backups), h('span', { className: 'ops-dim' }, dhost())),
           h('div', { className: 'ops-card-b' },
@@ -2623,7 +2667,7 @@ const termKey = (event) => {
                 ? h('input', { className: 'ops-input', style: { flex: '1 1 200px' }, value: backupForm.database, placeholder: '数据库名（留空=全部）', onChange: e => setBackupForm({ ...backupForm, database: e.target.value }) })
                 : h('input', { className: 'ops-input', style: { flex: '1 1 260px' }, value: backupForm.path, placeholder: '/www/wwwroot 或 /etc/nginx', onChange: e => setBackupForm({ ...backupForm, path: e.target.value }) }),
               h('input', { className: 'ops-input', style: { width: '160px' }, value: backupForm.dir, placeholder: '/home/backup', onChange: e => setBackupForm({ ...backupForm, dir: e.target.value }) }),
-              h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' } }, T.backupKeep,
+              h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' }, title: T.tipKeep }, T.backupKeep,
                 h('input', { className: 'ops-input', type: 'number', min: 1, max: 90, style: { width: '70px' }, value: backupForm.keep, onChange: e => setBackupForm({ ...backupForm, keep: Number(e.target.value) }) })),
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: opBusy === 'backup', onClick: () => { void doBackup() } }, opBusy === 'backup' ? T.reading : T.backupNow)),
             opOut ? h('pre', { className: 'ops-pre', style: { maxHeight: '160px', marginTop: '8px' } }, opOut) : null)),
@@ -2640,6 +2684,7 @@ const termKey = (event) => {
                     h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeBackupNow(item.id) } }, T.backupRemove))))))))
 
       const cronView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        viewHint(T.hintCron),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.cron), h('span', { className: 'ops-dim' }, dhost())),
           h('div', { className: 'ops-card-b' },
@@ -2664,6 +2709,7 @@ const termKey = (event) => {
                     h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void removeCronJob(job.index) } }, T.cronRemove))))))))
 
       const deployView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        viewHint(T.hintDeploy),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.deployNew)),
           h('div', { className: 'ops-card-b' },
@@ -2683,7 +2729,9 @@ const termKey = (event) => {
           h('div', { className: 'ops-card-h' }, h('span', null, T.deploy)),
           h('div', { className: 'ops-card-b' },
             deployJobs.length === 0
-              ? h('p', { className: 'ops-empty' }, T.deployEmpty)
+              ? h('div', null,
+                  h('p', { className: 'ops-empty' }, T.deployEmpty),
+                  h('p', { className: 'ops-sub', style: { margin: 0, fontSize: '12px' } }, T.deployExample))
               : h('div', null, ...deployJobs.map(job => h('div', { key: job.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.2fr auto' } },
                   h('span', { className: 'ops-name' }, job.name || job.dir),
                   h('span', { className: 'ops-dim' }, `${job.dir}${job.health ? ' · ' + job.health : ''}`),
@@ -2698,7 +2746,7 @@ const termKey = (event) => {
 
       const healthCard = h('div', { className: 'ops-card' },
         h('div', { className: 'ops-card-h' },
-          h('span', null, T.health,
+          h('span', { title: T.tipHealth }, T.health,
             healthScore !== null ? h('span', { className: healthLevel === 'ok' ? 'ops-ok' : healthLevel === 'warn' ? 'ops-warn' : 'ops-bad', style: { marginLeft: '8px' } },
               `${healthScore} 分 · ${healthLevel === 'ok' ? T.scoreGood : healthLevel === 'warn' ? T.scoreWarn : T.scoreBad}`) : null),
           h('button', { className: 'ops-btn ops-btn-sm', disabled: opBusy === 'health', onClick: () => { void loadHealth(dhost()) } }, opBusy === 'health' ? T.reading : T.healthNow)),
