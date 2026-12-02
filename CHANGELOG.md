@@ -2,6 +2,9 @@
 
 ## 0.4.0 — 2026-12-02
 
+- Display name is now OPC-运维平台 (English: OPC Ops) in the panel title, sidebar
+  entry and market metadata. The package id stays `dsh-ops-kit`.
+
 - Feedback entry: the assistant empty state now offers "遇到问题？[复制诊断信息] 发给我
   （开发者）", which copies a ready-to-send block (plugin version, panel mode,
   platform, time, host list with disk/memory, recent alerts, current error) and

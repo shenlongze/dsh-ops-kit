@@ -1,4 +1,4 @@
-# dsh-ops-kit
+# OPC Ops (dsh-ops-kit)
 
 [![npm version](https://img.shields.io/npm/v/dsh-ops-kit)](https://www.npmjs.com/package/dsh-ops-kit)
 [![npm downloads](https://img.shields.io/npm/dm/dsh-ops-kit)](https://www.npmjs.com/package/dsh-ops-kit)

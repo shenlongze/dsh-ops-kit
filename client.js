@@ -18,10 +18,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const PANEL = 'ops-kit'
 
-    const LABEL = { zh: '运维', en: 'Ops' }
+    const LABEL = { zh: 'OPC-运维平台', en: 'OPC Ops' }
     const zh = (typeof navigator !== 'undefined' && String(navigator.language || '').toLowerCase().startsWith('zh'))
     const T = zh ? {
-      title: '运维', sub: '看状态、看图表、看配置、管应用 —— 不用敲命令。',
+      title: 'OPC-运维平台', sub: '看状态、看图表、看配置、管应用 —— 不用敲命令。',
       tabs: ['概览', '监控', '配置', '应用', '排查', '日志', '文件', '终端', '助手', '设置'],
       refresh: '刷新', add: '添加服务器', save: '保存', cancel: '取消',
       name: '名称', host: '地址', user: '用户', key: '私钥（可空）', password: '密码（可空）',
@@ -191,7 +191,7 @@ window.__ModuleLoader__.load({
       ask: '问一下', diagnose: '智能诊断', diagnosing: '诊断中…', askPh: '例如：网站为什么打不开？',
       askPreset: ['网站为什么打不开？', '磁盘为什么满了？', '最近是不是有点慢？'], findings: '看到的情况', next: '建议动作', timeoutSec: '默认超时（秒）', scanSec: '扫描超时（秒）', actionSec: '操作超时（秒）'
     } : {
-      title: 'Ops', sub: 'Status, charts, configuration and apps — no commands.',
+      title: 'OPC Ops', sub: 'Status, charts, configuration and apps — no commands.',
       tabs: ['Overview', 'Monitor', 'Config', 'Apps', 'Triage', 'Logs', 'Files', 'Terminal', 'Assistant', 'Settings'],
       refresh: 'Refresh', add: 'Add server', save: 'Save', cancel: 'Cancel',
       name: 'Name', host: 'Address', user: 'User', key: 'Key (optional)', password: 'Password (optional)',
@@ -3716,7 +3716,7 @@ const termKey = (event) => {
       render() {
         if (this.state.error) {
           return h('div', { style: { padding: '20px', color: 'var(--dsw-alias-danger,#ff6b6b)', fontSize: '13px', lineHeight: 1.7 } },
-            h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, '运维面板渲染失败'),
+            h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, 'OPC-运维平台 渲染失败'),
             h('pre', { style: { whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '12px' } },
               String(this.state.error?.stack || this.state.error?.message || this.state.error)))
         }

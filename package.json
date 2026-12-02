@@ -1,7 +1,7 @@
 {
   "name": "dsh-ops-kit",
   "version": "0.4.0",
-  "description": "Server operations kit for DeepSeek Harness: server cards, health charts, config browser, app manager and plain-language AI diagnosis — over SSH, no agent install.",
+  "description": "OPC-运维平台 (dsh-ops-kit) — Server operations kit for DeepSeek Harness: server cards, health charts, config browser, app manager and plain-language AI diagnosis — over SSH, no agent install.",
   "license": "MIT",
   "type": "module",
   "main": "./index.js",

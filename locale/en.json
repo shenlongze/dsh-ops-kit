@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Ops kit",
+    "title": "OPC Ops",
     "description": "Run Linux servers from the chat: 34 tools and a sidebar panel covering SSH inventory, health checks, logs and processes, backups and restore, certificates, cron, one-click deploy and Feishu/DingTalk/WeCom alerts — every state-changing action asks for confirmation.",
     "detail": "docs/DETAIL.md"
   }
