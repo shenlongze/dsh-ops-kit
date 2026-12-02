@@ -1829,8 +1829,6 @@ async function killProcess(cfg, pid, signal = 'TERM') {
 async function tailLog(cfg, source, lines = 200, filters = {}) {
   const n = Math.min(Math.max(Number(lines) || 200, 20), 2000)
   const raw = String(source || '')
-  if (raw.startsWith('pid:') || raw.startsWith('jar:')) return await tailProcessLog(cfg, raw, n)
-
   const since = Math.max(0, Math.min(Number(filters.sinceMinutes) || 0, 7 * 24 * 60))
   const grep = String(filters.grep || '').trim().slice(0, 120).replace(/[^\p{L}\p{N} ._@:/=#-]/gu, '')
   const level = ['error', 'warn'].includes(filters.level) ? filters.level : ''
@@ -1839,6 +1837,21 @@ async function tailLog(cfg, source, lines = 200, filters = {}) {
   if (level === 'error') filters_chain.push(`grep -iE 'ERROR|CRITICAL|FATAL|Exception|Traceback'`)
   if (level === 'warn') filters_chain.push(`grep -iE 'WARN|WARNING'`)
   const pipeline = filters_chain.length ? ` | ${filters_chain.join(' | ')}` : ''
+
+  if (raw.startsWith('pid:') || raw.startsWith('jar:')) {
+    const result = await tailProcessLog(cfg, raw, n)
+    const matcher = new RegExp(grep ? grep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '.', 'i')
+    const levelRe = level === 'error' ? /error|critical|fatal|exception|traceback/i
+      : level === 'warn' ? /warn/i
+        : null
+    const kept = String(result.lines || '').split('\n').filter(line => line && matcher.test(line) && (!levelRe || levelRe.test(line)))
+    return {
+      ...result,
+      lines: kept.join('\n').slice(0, 120_000),
+      count: kept.length,
+      filtered: Boolean(grep || level),
+    }
+  }
 
   let command
   if (raw.startsWith('file:')) {

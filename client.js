@@ -261,7 +261,7 @@ window.__ModuleLoader__.load({
 .ops-card-b{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
 .ops-dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-dot.ok{background:var(--dsw-alias-success,#4ac97e)}
-.ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow:auto;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all}
+.ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow-y:auto;overflow-x:hidden;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
 .ops-log-err{color:#ff6b6b}
 .ops-log-warn{color:#e5b650}
 .ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
@@ -310,7 +310,7 @@ window.__ModuleLoader__.load({
 .ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
 .ops-progress{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
 .ops-progress i{display:block;height:100%;background:var(--dsw-alias-accent,#4c8dff);transition:width .2s}
-.ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow:auto;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all}
+.ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow-y:auto;overflow-x:hidden;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
 .ops-log-err{color:#ff6b6b}
 .ops-log-warn{color:#e5b650}
 .ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
@@ -1642,6 +1642,12 @@ window.__ModuleLoader__.load({
               h('div', { className: sslResult.daysLeft !== null && sslResult.daysLeft < 15 ? 'ops-bad' : 'ops-sub', style: { fontSize: '12px' } },
                 sslResult.daysLeft === null ? T.noExpire : `${T.expireAt} ${sslResult.notAfter} · ${T.daysLeft} ${sslResult.daysLeft}`)) : null)))
 
+      React.useEffect(() => {
+        const el = document.getElementById('ops-logbox')
+        if (!el) return
+        el.scrollTop = logAuto ? el.scrollHeight : 0
+      }, [logText, logAuto])
+
       const logLineCount = logText ? logText.split('\n').length : 0
       const logLineView = (logText || '').split('\n').slice(0, 3000).map((line, index) => {
         const className = /error|critical|fatal|exception|traceback/i.test(line) ? 'ops-log-err'
@@ -1693,16 +1699,27 @@ window.__ModuleLoader__.load({
                 h('input', { className: 'ops-input', type: 'number', min: 20, max: 2000, value: logLines, style: { width: '90px' }, onChange: e => setLogLines(Number(e.target.value)) }))),
             h('div', { className: 'ops-chips', style: { marginTop: '8px', flexWrap: 'wrap' } },
               h('input', {
-                className: 'ops-input', style: { flex: '1 1 220px' }, value: logGrep,
+                className: 'ops-input', style: { flex: '1 1 240px' }, value: logGrep,
                 placeholder: T.logGrep, onChange: e => setLogGrep(e.target.value),
                 onKeyDown: e => { if (e.key === 'Enter') void loadLogs() },
               }),
               h('span', { className: 'ops-chip' }, T.logLevel),
-              ...[[ '', T.logAll], ['error', T.logErrors], ['warn', T.logWarnings]].map(([value, label]) =>
-                h('button', { key: value || 'all', className: `ops-tab${logLevel === value ? ' on' : ''}`, onClick: () => { setLogLevel(value); setTimeout(() => { void loadLogs() }, 0) } }, label)),
+              h('select', {
+                className: 'ops-input', style: { width: '130px' }, value: logLevel,
+                onChange: e => { setLogLevel(e.target.value); setTimeout(() => { void loadLogs() }, 0) },
+              },
+                h('option', { value: '' }, T.logAll),
+                h('option', { value: 'error' }, T.logErrors),
+                h('option', { value: 'warn' }, T.logWarnings)),
               h('span', { className: 'ops-chip' }, T.logRange),
-              ...[[0, T.logRangeAll], [5, T.logRange5], [60, T.logRange60], [1440, T.logRangeDay]].map(([value, label]) =>
-                h('button', { key: value, className: `ops-tab${logSince === value ? ' on' : ''}`, onClick: () => { setLogSince(value); setTimeout(() => { void loadLogs() }, 0) } }, label))),
+              h('select', {
+                className: 'ops-input', style: { width: '140px' }, value: String(logSince),
+                onChange: e => { setLogSince(Number(e.target.value)); setTimeout(() => { void loadLogs() }, 0) },
+              },
+                h('option', { value: '0' }, T.logRangeAll),
+                h('option', { value: '5' }, T.logRange5),
+                h('option', { value: '60' }, T.logRange60),
+                h('option', { value: '1440' }, T.logRangeDay))),
             h('p', { className: 'ops-sub', style: { margin: '6px 0 8px', fontSize: '12px' } }, T.logHint),
             h('div', { className: 'ops-logbox', id: 'ops-logbox' },
               logText
