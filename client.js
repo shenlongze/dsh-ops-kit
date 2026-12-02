@@ -158,7 +158,9 @@ window.__ModuleLoader__.load({
       logCopy: '复制', logCopied: '已复制', logFiltered: '已按条件过滤', logEmpty: '没有匹配的日志',
       logFrames: '行堆栈', logExpand: '展开', logCollapse: '折叠', logExpandAll: '展开全部', logCollapseAll: '折叠全部',
       logUsage: '日志占用', logJournal: 'systemd 日志', logTotal: '/var/log 合计', logTop: '最大的日志文件',
-      cleanPreviewTitle: '将清理这些日志', cleanJournalRow: 'systemd 日志裁剪', cleanFilesRow: '轮转日志文件',
+      cleanPreviewTitle: '选择要清理的日志', cleanJournalRow: 'systemd 日志裁剪', cleanFilesRow: '轮转日志文件',
+      cleanSelectAll: '全选', cleanClear: '清空', cleanBackup: '备份选中', cleanBackupDone: '已备份到服务器', cleanDownloadBackup: '下载备份',
+      cleanDownloading: '下载中', cleanEta: '剩余约', cleanNothingSelected: '没有选中任何内容',
       cleanColSource: '谁产生的', cleanColFile: '文件', cleanColSize: '大小', cleanColAge: '最后修改', cleanColOwner: '属主',
       cleanWillFree: '预计释放', cleanConfirm: '确认清理', cleanCancel: '取消', cleanImpact: '只删除超过保留期的历史日志；正在写的日志、业务数据、数据库、配置都不动。',
       cleanNothing: '没有需要清理的日志（都在保留期内）', cleanSource: '来源', cleanTimeRange: '时间范围',
@@ -279,7 +281,9 @@ window.__ModuleLoader__.load({
       logCopy: 'Copy', logCopied: 'Copied', logFiltered: 'filtered', logEmpty: 'No matching lines',
       logFrames: 'stack lines', logExpand: 'Show', logCollapse: 'Hide', logExpandAll: 'Expand all', logCollapseAll: 'Collapse all',
       logUsage: 'Log usage', logJournal: 'systemd journal', logTotal: '/var/log total', logTop: 'Largest log files',
-      cleanPreviewTitle: 'These logs will be removed', cleanJournalRow: 'systemd journal trim', cleanFilesRow: 'Rotated log files',
+      cleanPreviewTitle: 'Pick the logs to remove', cleanJournalRow: 'systemd journal trim', cleanFilesRow: 'Rotated log files',
+      cleanSelectAll: 'Select all', cleanClear: 'Clear', cleanBackup: 'Back up selected', cleanBackupDone: 'Backed up on the server', cleanDownloadBackup: 'Download backup',
+      cleanDownloading: 'Downloading', cleanEta: 'about', cleanNothingSelected: 'Nothing selected',
       cleanColSource: 'Produced by', cleanColFile: 'File', cleanColSize: 'Size', cleanColAge: 'Modified', cleanColOwner: 'Owner',
       cleanWillFree: 'Frees about', cleanConfirm: 'Clean now', cleanCancel: 'Cancel', cleanImpact: 'Only logs older than the retention window are removed. Live logs, business data, databases and config are untouched.',
       cleanNothing: 'Nothing to clean — everything is inside the retention window', cleanSource: 'Source', cleanTimeRange: 'Range',
@@ -669,6 +673,8 @@ window.__ModuleLoader__.load({
       const [logPolicyBusy, setLogPolicyBusy] = React.useState(false)
       const [cleanPreview, setCleanPreview] = React.useState(null)
       const [cleanBusy, setCleanBusy] = React.useState(false)
+      const [cleanSel, setCleanSel] = React.useState({ journal: true, paths: {} })
+      const [cleanBackupFile, setCleanBackupFile] = React.useState(null)
       const [logAuto, setLogAuto] = React.useState(false)
       const [sslDomain, setSslDomain] = React.useState('')
       const [sslResult, setSslResult] = React.useState(null)
@@ -885,14 +891,32 @@ window.__ModuleLoader__.load({
           if (size > 100 * 1024 * 1024) { setError(T.fsTooBig); return }
           const parts = []
           let offset = 0
-          setFsProgress({ label: T.fsDownloading, name, done: 0, total: size })
+          const started = Date.now()
+          setFsProgress({ label: T.fsDownloading, name, done: 0, total: size, eta: null, speed: 0 })
           while (offset < size) {
-            const chunk = await api(`download-chunk?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(path)}&offset=${offset}&length=${CHUNK_BYTES}`, {}, 300_000)
+            let chunk = null
+            for (let attempt = 0; attempt < 3 && !chunk; attempt += 1) {
+              try {
+                chunk = await api(`download-chunk?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(path)}&offset=${offset}&length=${CHUNK_BYTES}`, {}, 300_000)
+              } catch (error) {
+                if (attempt === 2) throw error
+                await new Promise(resolve => setTimeout(resolve, 800))
+              }
+            }
             const bytes = Uint8Array.from(atob(chunk.base64 || ''), ch => ch.charCodeAt(0))
             if (bytes.length === 0) break
             parts.push(bytes)
             offset += bytes.length
-            setFsProgress({ label: T.fsDownloading, name, done: offset, total: size })
+            const seconds = Math.max(0.5, (Date.now() - started) / 1000)
+            const speed = offset / seconds
+            setFsProgress({
+              label: T.fsDownloading,
+              name,
+              done: offset,
+              total: size,
+              speed: Math.round((speed / 1048576) * 10) / 10,
+              eta: speed > 0 ? Math.max(0, Math.round((size - offset) / speed)) : null,
+            })
           }
           const url = URL.createObjectURL(new Blob(parts))
           const a = document.createElement('a')
@@ -2031,15 +2055,41 @@ window.__ModuleLoader__.load({
         setCleanBusy(true)
         try {
           const data = await api(`cleanup-preview?host=${encodeURIComponent(host || cHost || hosts[0]?.name)}`, {}, 90_000)
+          const paths = {}
+          for (const file of data.files || []) paths[file.path] = true
+          setCleanSel({ journal: (data.journal?.freedMb ?? 0) > 0, paths })
+          setCleanBackupFile(null)
           setCleanPreview(data)
         } catch (e) { setError(String(e.message || e)) } finally { setCleanBusy(false) }
+      }
+
+      const selectedLogPaths = () => Object.keys(cleanSel.paths).filter(path => cleanSel.paths[path])
+
+      const backupSelected = async () => {
+        const paths = selectedLogPaths()
+        if (!paths.length) { setError(T.cleanNothingSelected); return }
+        setCleanBusy(true)
+        try {
+          const data = await api('log-backup', { method: 'POST', body: JSON.stringify({ host: cleanPreview.host, paths }) }, 300_000)
+          if (!data.ok) throw new Error(data.error || 'backup failed')
+          setCleanBackupFile(data)
+          setNotice(`${T.cleanBackupDone}：${data.path}（${data.sizeMb} MB）`)
+          setTimeout(() => setNotice(''), 6000)
+        } catch (e) { setError(String(e.message || e)) } finally { setCleanBusy(false) }
+      }
+
+      const downloadBackup = async () => {
+        if (!cleanBackupFile) return
+        await downloadFile(cleanBackupFile.path, cleanBackupFile.path.split('/').pop())
       }
 
       const confirmClean = async () => {
         if (!cleanPreview) return
         setCleanBusy(true)
         try {
-          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: cleanPreview.host, confirm: true }) }, timeoutFor('action') * 3)
+          const paths = selectedLogPaths()
+          if (!paths.length && !cleanSel.journal) { setError(T.cleanNothingSelected); return }
+          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: cleanPreview.host, confirm: true, paths, includeJournal: cleanSel.journal }) }, timeoutFor('action') * 3)
           setNotice(T.logCleanResult.replace('{0}', data.freedMb ?? 0).replace('{1}', data.before ?? '?').replace('{2}', data.after ?? '?'))
           setTimeout(() => setNotice(''), 5000)
           setCleanPreview(null)
@@ -2655,7 +2705,9 @@ const termKey = (event) => {
             fsProgress
               ? h('div', null,
                   h('div', { className: 'ops-dim', style: { fontSize: '12px' } },
-                    `${fsProgress.label} ${fsProgress.name} · ${(fsProgress.done / 1024 / 1024).toFixed(1)} / ${(fsProgress.total / 1024 / 1024).toFixed(1)} MB`),
+                    `${fsProgress.label} ${fsProgress.name} · ${(fsProgress.done / 1024 / 1024).toFixed(1)} / ${(fsProgress.total / 1024 / 1024).toFixed(1)} MB`,
+                    fsProgress.speed ? ` · ${fsProgress.speed} MB/s` : '',
+                    fsProgress.eta !== null && fsProgress.eta !== undefined ? ` · ${T.cleanEta} ${fsProgress.eta}s` : ''),
                   h('div', { className: 'ops-progress' }, h('i', { style: { width: `${fsProgress.total ? Math.round((fsProgress.done / fsProgress.total) * 100) : 0}%` } })))
               : null,
             (fsFavs.favs.length || fsFavs.recents.length)
@@ -3456,25 +3508,54 @@ const termKey = (event) => {
           h('div', { className: 'ops-chips', style: { marginTop: '12px', justifyContent: 'flex-end' } },
             h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setFsPreview(null) }, T.fsPreviewClose)))) : null
 
+      const cleanSelectedFreed = cleanPreview
+        ? (cleanSel.journal ? (cleanPreview.journal?.freedMb || 0) : 0)
+          + (cleanPreview.files || []).filter(file => cleanSel.paths[file.path]).reduce((sum, file) => sum + (file.sizeMb || 0), 0)
+        : 0
+
       const cleanPreviewView = cleanPreview ? h('div', { className: 'ops-modal-mask', onClick: () => setCleanPreview(null) },
-        h('div', { className: 'ops-modal', style: { width: 'min(860px, 100%)' }, onClick: event => event.stopPropagation() },
+        h('div', { className: 'ops-modal', style: { width: 'min(900px, 100%)' }, onClick: event => event.stopPropagation() },
           h('div', { className: 'ops-modal-h' },
             h('span', { className: 'ops-modal-title' }, `${T.cleanPreviewTitle} · ${cleanPreview.host}`),
             h('button', { className: 'ops-modal-x', onClick: () => setCleanPreview(null) }, '✕')),
-          h('div', { className: 'ops-modal-row' }, h('b', null, T.cleanWillFree), h('span', { className: 'ops-ok' }, `${cleanPreview.totalFreedMb || 0} MB`)),
+          h('div', { className: 'ops-modal-row' }, h('b', null, T.cleanWillFree), h('span', { className: 'ops-ok' }, `${cleanSelectedFreed} MB`)),
+          h('div', { className: 'ops-chips', style: { margin: '4px 0 8px' } },
+            h('button', {
+              className: 'ops-btn ops-btn-sm',
+              onClick: () => {
+                const paths = {}
+                for (const file of cleanPreview.files || []) paths[file.path] = true
+                setCleanSel({ journal: (cleanPreview.journal?.freedMb ?? 0) > 0, paths })
+              },
+            }, T.cleanSelectAll),
+            h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setCleanSel({ journal: false, paths: {} }) }, T.cleanClear)),
           cleanPreview.journal?.freedMb
-            ? h('div', { className: 'ops-modal-row' }, h('b', null, T.cleanJournalRow), h('span', null,
-                `${cleanPreview.journal.currentMb} MB → ${cleanPreview.journal.capMb} MB（释放 ${cleanPreview.journal.freedMb} MB）`))
+            ? h('label', { className: 'ops-modal-row', style: { cursor: 'pointer' } },
+                h('input', {
+                  type: 'checkbox', checked: cleanSel.journal,
+                  onChange: e => setCleanSel(current => ({ ...current, journal: e.target.checked })),
+                }),
+                h('b', { style: { marginLeft: '6px' } }, T.cleanJournalRow),
+                h('span', null, `${cleanPreview.journal.currentMb} MB → ${cleanPreview.journal.capMb} MB（释放 ${cleanPreview.journal.freedMb} MB）`))
             : null,
           cleanPreview.files?.length
             ? h('div', { style: { marginTop: '8px' } },
                 h('div', { className: 'ops-sub', style: { marginBottom: '4px' } }, `${T.cleanFilesRow}（${cleanPreview.files.length} 个，共 ${cleanPreview.filesMb} MB）`),
-                h('div', { className: 'ops-fm-tablewrap', style: { maxHeight: '40vh' } },
+                h('div', { className: 'ops-fm-tablewrap', style: { maxHeight: '38vh' } },
                   h('table', { className: 'ops-fm-table' },
                     h('thead', null, h('tr', null,
-                      h('th', null, T.cleanColFile), h('th', null, T.cleanColSource), h('th', null, T.cleanColSize),
-                      h('th', null, T.cleanColAge), h('th', null, T.cleanColOwner))),
+                      h('th', { style: { width: '28px' } }), h('th', null, T.cleanColFile), h('th', null, T.cleanColSource),
+                      h('th', null, T.cleanColSize), h('th', null, T.cleanColAge), h('th', null, T.cleanColOwner))),
                     h('tbody', null, ...cleanPreview.files.map(file => h('tr', { key: file.path },
+                      h('td', null, h('input', {
+                        type: 'checkbox', checked: Boolean(cleanSel.paths[file.path]),
+                        onChange: () => setCleanSel(current => {
+                          const next = { ...current.paths }
+                          if (next[file.path]) delete next[file.path]
+                          else next[file.path] = true
+                          return { ...current, paths: next }
+                        }),
+                      })),
                       h('td', { className: 'ops-mono', style: { fontSize: '11.5px' } }, file.path),
                       h('td', null, file.source),
                       h('td', null, `${file.sizeMb} MB`),
@@ -3482,7 +3563,14 @@ const termKey = (event) => {
                       h('td', null, file.owner)))))))
             : h('p', { className: 'ops-empty' }, T.cleanNothing),
           h('p', { className: 'ops-sub', style: { margin: '10px 0 0', fontSize: '12px' } }, T.cleanImpact),
+          cleanBackupFile
+            ? h('p', { className: 'ops-ok', style: { margin: '8px 0 0', fontSize: '12px' } }, `${T.cleanBackupDone}：${cleanBackupFile.path}（${cleanBackupFile.sizeMb} MB）`)
+            : null,
           h('div', { className: 'ops-chips', style: { marginTop: '14px', justifyContent: 'flex-end' } },
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: cleanBusy, onClick: () => { void backupSelected() } }, T.cleanBackup),
+            cleanBackupFile
+              ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void downloadBackup() } }, T.cleanDownloadBackup)
+              : null,
             h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setCleanPreview(null) }, T.cleanCancel),
             h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: cleanBusy, onClick: () => { void confirmClean() } }, cleanBusy ? T.cleaning : T.cleanConfirm)))) : null
 

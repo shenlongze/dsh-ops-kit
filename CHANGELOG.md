@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Application logs are found now: java process cwd (and ./logs), /opt/*/logs,
+  /home/*/logs, /home/*/*/logs, /www/wwwlogs, /usr/local/*/logs. On the real host
+  this surfaces /home/project/logs (8.2 GB of sys-error.*.log) which the old
+  /var/log-only scan never showed; they appear in log usage, log sources and the
+  cleanup preview with their producer, size, date and owner.
+- Cleanup dialog is selective: check/uncheck the journal trim and each file,
+  "预计释放" follows the selection, and 备份选中 tars the chosen files into
+  /var/backups/dsh-ops-kit/ before anything is deleted; that archive can be
+  downloaded with the chunked transfer (progress, speed, ETA, retry per chunk).
 - Cleanup now previews before it deletes: a dialog lists the systemd journal trim
   (current → cap, freed MB) and every rotated file with its producer (website /
   login / database / cron / system), size, last-modified time and owner, plus the

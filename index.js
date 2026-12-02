@@ -619,7 +619,10 @@ function createApiHandler({ connection } = {}) {
         const body = (await readBody(req)) || {}
         if (body.confirm !== true) { sendJson(res, 400, { error: 'cleanup needs confirm=true' }); return }
         const cfg = pickHost(await loadHosts(), body.host)
-        sendJson(res, 200, await audited(cfg, '清理旧日志', 'journal 保留 200MB；删除 7 天前的轮转日志', () => cleanupDisk(cfg)))
+        const detail = Array.isArray(body.paths) && body.paths.length
+          ? `${body.paths.length} 个选中文件${body.includeJournal === false ? '' : ' + journal'}`
+          : 'journal 保留 200MB；删除 7 天前的轮转日志'
+        sendJson(res, 200, await audited(cfg, '清理旧日志', detail, () => cleanupDisk(cfg, body)))
         return
       }
 
@@ -1206,6 +1209,13 @@ function createApiHandler({ connection } = {}) {
         return
       }
 
+      if (route === 'log-backup' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await audited(cfg, '备份日志', `${(body.paths || []).length} 个文件`, () => backupLogs(cfg, body.paths)))
+        return
+      }
+
       sendJson(res, 404, { error: 'not found' })
     } catch (error) {
       sendJson(res, 500, { error: error?.message ?? String(error) })
@@ -1644,16 +1654,26 @@ async function loadInventory(host) {
 
 
 /** Safe disk cleanup: rotate-capped logs, old compressed logs, journal vacuum. */
-async function cleanupDisk(cfg) {
+/** Only allow deleting log-like paths (never /etc, /usr, business data). */
+function logSafePath(path) {
+  const p = String(path || '').trim()
+  if (!p.startsWith('/') || p.includes('..') || /\s/.test(p)) return false
+  if (!/^\/(var\/log|www\/wwwlogs|opt|home|usr\/local|data)\/.+\/(logs?|wwwlogs)\//.test(p) && !p.startsWith('/var/log/')) return false
+  return /\.(log|out|gz|old|1|txt)$|\/logs?\//.test(p)
+}
+
+async function cleanupDisk(cfg, options = {}) {
   const config = await loadConfig()
   const keepDays = Math.max(1, Math.min(Number(config.logKeepDays) || 7, 90))
   const journalMb = Math.max(50, Math.min(Number(config.logJournalMb) || 200, 4096))
   const command = [
     'before=$(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')',
     'used_before=$(df -P / | awk \'NR==2{print $3}\')',
-    `journalctl --vacuum-size=${journalMb}M >/dev/null 2>&1 || true`,
+    options.includeJournal === false ? 'true' : `journalctl --vacuum-size=${journalMb}M >/dev/null 2>&1 || true`,
     // Only rotated files older than a week; never truncate a live or recent log.
-    `find /var/log -maxdepth 1 -type f \\( -name "*.gz" -o -name "*.old" -o -name "*.1" -o -name "messages-*" -o -name "secure-*" -o -name "maillog-*" -o -name "cron-*" \\) -mtime +${keepDays} -delete 2>/dev/null || true`,
+    Array.isArray(options.paths) && options.paths.length
+      ? options.paths.filter(item => logSafePath(item)).map(item => `rm -f ${JSON.stringify(item)}`).join('; ') || true
+      : `find /var/log -maxdepth 1 -type f \\( -name "*.gz" -o -name "*.old" -o -name "*.1" -o -name "messages-*" -o -name "secure-*" -o -name "maillog-*" -o -name "cron-*" \\) -mtime +${keepDays} -delete 2>/dev/null || true`,
     'after=$(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')',
     'used_after=$(df -P / | awk \'NR==2{print $3}\')',
     'echo "DISK_BEFORE $before"; echo "DISK_AFTER $after"',
@@ -2729,9 +2749,20 @@ async function logUsage(cfg) {
   }
   const files = String(result.stdout || '')
     .split('\n')
-    .map(line => line.match(/^(\d{4,}) (\d{9,}) (.+)$/))
+    .map(line => line.match(/^(\d{4,}) ([\d.]+) (.+)$/))
     .filter(Boolean)
-    .map(match => ({ bytes: Number(match[1]), at: new Date(Number(match[2]) * 1000).toISOString(), path: match[3] }))
+    .map(match => ({ bytes: Number(match[1]), at: new Date(Number(match[2]) * 1000).toISOString(), path: match[3], source: '系统日志' }))
+  for (const dir of await discoverLogDirs(cfg).catch(() => [])) {
+    try {
+      const found = await ssh(cfg, `find ${JSON.stringify(dir.path)} -maxdepth 2 -type f \\( -name "*.log*" -o -name "*.out" \\) -size +200k -printf "%s %T@ %p\\n" 2>/dev/null | head -8`, 20_000)
+      for (const line of String(found.stdout || '').split('\n')) {
+        const match = line.match(/^(\d{4,}) ([\d.]+) (.+)$/)
+        if (!match) continue
+        files.push({ bytes: Number(match[1]), at: new Date(Number(match[2]) * 1000).toISOString(), path: match[3], source: `应用日志（${dir.app}）` })
+      }
+    } catch { /* skip dir */ }
+  }
+  files.sort((a, b) => b.bytes - a.bytes)
   const journalText = read('JOURNAL')
   const journalMatch = journalText.match(/([\d.]+)\s*([KMGT])/i)
   const journalMb = journalMatch
@@ -2770,6 +2801,7 @@ async function cleanupPreview(cfg) {
     ? Math.round(Number(journalMatch[1]) * ({ K: 1 / 1024, M: 1, G: 1024 }[journalMatch[2].toUpperCase()] || 1))
     : null
   const SOURCES = [
+    { test: /opt\/|home\/.*\/logs|\/logs\//i, name: '应用日志' },
     { test: /nginx/i, name: '网站服务（nginx）' },
     { test: /secure|auth/i, name: '登录 / SSH' },
     { test: /mysql|mariadb|mysqld/i, name: '数据库' },
@@ -2778,9 +2810,19 @@ async function cleanupPreview(cfg) {
     { test: /maillog/i, name: '邮件服务' },
     { test: /messages|syslog/i, name: '系统日志' },
   ]
+  for (const dir of await discoverLogDirs(cfg).catch(() => [])) {
+    try {
+      const found = await ssh(cfg, `find ${JSON.stringify(dir.path)} -maxdepth 2 -type f \\( -name "*.log" -o -name "*.out" -o -name "*.gz" -o -name "*.old" -o -name "*.log.*" \\) -mtime +${keepDays} -printf "%s %T@ %u %p\\n" 2>/dev/null | sort -rn | head -40`, 25_000)
+      for (const line of String(found.stdout || '').split('\n')) {
+        const match = line.match(/^(\d+) ([\d.]+) (\S+) (.+)$/)
+        if (!match) continue
+        result.stdout += `\n${line}`
+      }
+    } catch { /* skip */ }
+  }
   const files = String(result.stdout || '')
     .split('\n')
-    .map(line => line.match(/^(\d+) (\d{9,}) (\S+) (.+)$/))
+    .map(line => line.match(/^(\d+) ([\d.]+) (\S+) (.+)$/))
     .filter(Boolean)
     .map(match => {
       const path = match[4]
@@ -2811,6 +2853,31 @@ async function cleanupPreview(cfg) {
   }
 }
 
+
+
+/** Application log directories: java process cwd (and its ./logs), plus usual app dirs. */
+async function discoverLogDirs(cfg) {
+  const command = [
+    '{',
+    '  for p in $(pgrep -f java 2>/dev/null | head -6); do',
+    '    cwd=$(readlink /proc/$p/cwd 2>/dev/null)',
+    '    [ -n "$cwd" ] && [ "$cwd" != "/" ] && printf "%s\\n%s\\n" "$cwd/logs" "$cwd"',
+    '  done',
+    '  ls -d /opt/*/logs /home/*/logs /home/*/*/logs /www/wwwlogs /usr/local/*/logs 2>/dev/null',
+    '} | sort -u | while read -r d; do [ -d "$d" ] && echo "$d"; done | head -20',
+  ].join('\n')
+  const result = await ssh(cfg, command, 25_000)
+  const seen = new Set()
+  const dirs = []
+  for (const line of String(result.stdout || '').split('\n')) {
+    const dir = line.trim()
+    if (!dir || dir === '/' || seen.has(dir)) continue
+    seen.add(dir)
+    const parts = dir.split('/').filter(Boolean)
+    dirs.push({ path: dir, app: parts[parts.length - 1] === 'logs' ? parts[parts.length - 2] : parts[parts.length - 1] })
+  }
+  return dirs.slice(0, 12)
+}
 
 /* ---------- log growth watch and user-scheduled auto cleanup ---------- */
 
@@ -2892,7 +2959,24 @@ async function logAutoCleanPass() {
   return { results }
 }
 
-export const __logs = { logUsage, cleanupDisk, cleanupPreview }
+
+/** Tar the selected log files on the host so they can be downloaded or kept. */
+async function backupLogs(cfg, paths) {
+  const list = (Array.isArray(paths) ? paths : []).filter(item => logSafePath(item))
+  if (list.length === 0) throw new Error('select at least one log file')
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  const dest = `/var/backups/dsh-ops-kit/logs-${stamp}.tar.gz`
+  const command = [
+    `mkdir -p /var/backups/dsh-ops-kit`,
+    `tar -czf ${JSON.stringify(dest)} ${list.map(item => JSON.stringify(item)).join(' ')} 2>/dev/null && echo OK`,
+    `stat -c%s ${JSON.stringify(dest)}`,
+  ].join('\\n')
+  const result = await ssh(cfg, command, 300_000)
+  const size = Number(String(result.stdout || '').trim().split('\\n').pop()) || 0
+  return { host: cfg.name, ok: result.ok && size > 0, path: dest, sizeMb: Math.round((size / 1048576) * 10) / 10, files: list.length, error: result.ok ? '' : cleanStderr(result.stderr) }
+}
+
+export const __logs = { logUsage, cleanupDisk, cleanupPreview, backupLogs, discoverLogDirs }
 
 export const __monitors = { runMonitor, runMonitorPass }
 
