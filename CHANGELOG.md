@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Cleanup now previews before it deletes: a dialog lists the systemd journal trim
+  (current → cap, freed MB) and every rotated file with its producer (website /
+  login / database / cron / system), size, last-modified time and owner, plus the
+  estimated total and a statement of what is NOT touched. Nothing runs until the
+  user confirms.
+- Automatic cleanup is opt-in: Settings → 日志自动清理 (enabled, time, disk
+  threshold). Off by default; when it runs it writes to the audit trail.
+- Log growth watch: /var/log is sampled every ~30 min and an alert is raised when
+  it grows more than `logGrowAlertMb` (default 200 MB) within an hour.
 - Log management for small disks: the Logs tab reports log usage (systemd journal
   size, /var/log total, largest files, disk %), a configurable retention policy
   (`logKeepDays`, `logJournalMb`) with a "clean by policy" button, and the cleanup

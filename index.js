@@ -498,6 +498,11 @@ function createApiHandler({ connection } = {}) {
           if (body.uiMode === 'simple' || body.uiMode === 'pro') patch.uiMode = body.uiMode
           if (typeof body.logKeepDays === 'number') patch.logKeepDays = Math.max(1, Math.min(Math.round(body.logKeepDays), 90))
           if (typeof body.logJournalMb === 'number') patch.logJournalMb = Math.max(50, Math.min(Math.round(body.logJournalMb), 4096))
+          if (typeof body.logAutoEnabled === 'boolean') patch.logAutoEnabled = body.logAutoEnabled
+          if (typeof body.logAutoHour === 'number') patch.logAutoHour = Math.max(0, Math.min(Math.round(body.logAutoHour), 23))
+          if (typeof body.logAutoMinute === 'number') patch.logAutoMinute = Math.max(0, Math.min(Math.round(body.logAutoMinute), 59))
+          if (typeof body.logAutoMinDisk === 'number') patch.logAutoMinDisk = Math.max(50, Math.min(Math.round(body.logAutoMinDisk), 99))
+          if (typeof body.logGrowAlertMb === 'number') patch.logGrowAlertMb = Math.max(50, Math.min(Math.round(body.logGrowAlertMb), 10240))
           if (typeof body.aiEnabled === 'boolean') patch.aiEnabled = body.aiEnabled
           if (typeof body.aiProvider === 'string') patch.aiProvider = body.aiProvider.slice(0, 80)
           if (typeof body.aiModel === 'string') patch.aiModel = body.aiModel.slice(0, 120)
@@ -1195,6 +1200,12 @@ function createApiHandler({ connection } = {}) {
         return
       }
 
+      if (route === 'cleanup-preview' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await cleanupPreview(cfg))
+        return
+      }
+
       sendJson(res, 404, { error: 'not found' })
     } catch (error) {
       sendJson(res, 500, { error: error?.message ?? String(error) })
@@ -1219,6 +1230,11 @@ const DEFAULT_CONFIG = {
   uiMode: 'pro',
   logKeepDays: 7,
   logJournalMb: 200,
+  logAutoEnabled: false,
+  logAutoHour: 3,
+  logAutoMinute: 0,
+  logAutoMinDisk: 80,
+  logGrowAlertMb: 200,
 }
 const ALERT_LIMIT = 200
 
@@ -2733,7 +2749,150 @@ async function logUsage(cfg) {
   }
 }
 
-export const __logs = { logUsage, cleanupDisk }
+
+/** Which files the cleanup would delete, who owns them and how old they are. */
+async function cleanupPreview(cfg) {
+  const config = await loadConfig()
+  const keepDays = Math.max(1, Math.min(Number(config.logKeepDays) || 7, 90))
+  const journalMb = Math.max(50, Math.min(Number(config.logJournalMb) || 200, 4096))
+  const command = [
+    'echo "DISK $(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')"',
+    'echo "JOURNAL $(journalctl --disk-usage 2>/dev/null | grep -oE \'[0-9.]+[KMG]\' | tail -1)"',
+    `find /var/log -maxdepth 1 -type f \\( -name "*.gz" -o -name "*.old" -o -name "*.1" -o -name "messages-*" -o -name "secure-*" -o -name "maillog-*" -o -name "cron-*" \\) -mtime +${keepDays} -printf "%s %T@ %u %p\\n" 2>/dev/null`,
+  ].join('; ')
+  const result = await ssh(cfg, command, 40_000)
+  const read = (key) => {
+    const match = result.stdout.match(new RegExp(`^${key} (.*)$`, 'm'))
+    return match ? match[1].trim() : ''
+  }
+  const journalMatch = read('JOURNAL').match(/([0-9.]+)([KMG])/i)
+  const journalCurrentMb = journalMatch
+    ? Math.round(Number(journalMatch[1]) * ({ K: 1 / 1024, M: 1, G: 1024 }[journalMatch[2].toUpperCase()] || 1))
+    : null
+  const SOURCES = [
+    { test: /nginx/i, name: '网站服务（nginx）' },
+    { test: /secure|auth/i, name: '登录 / SSH' },
+    { test: /mysql|mariadb|mysqld/i, name: '数据库' },
+    { test: /redis/i, name: '缓存（Redis）' },
+    { test: /cron/i, name: '定时任务' },
+    { test: /maillog/i, name: '邮件服务' },
+    { test: /messages|syslog/i, name: '系统日志' },
+  ]
+  const files = String(result.stdout || '')
+    .split('\n')
+    .map(line => line.match(/^(\d+) (\d{9,}) (\S+) (.+)$/))
+    .filter(Boolean)
+    .map(match => {
+      const path = match[4]
+      const source = SOURCES.find(item => item.test.test(path))
+      return {
+        path,
+        bytes: Number(match[1]),
+        sizeMb: Math.round((Number(match[1]) / 1048576) * 10) / 10,
+        at: new Date(Number(match[2]) * 1000).toISOString(),
+        owner: match[3],
+        source: source ? source.name : '其他',
+      }
+    })
+    .sort((a, b) => b.bytes - a.bytes)
+  const filesMb = Math.round(files.reduce((sum, file) => sum + file.bytes, 0) / 1048576)
+  const journalFreedMb = journalCurrentMb === null ? 0 : Math.max(0, journalCurrentMb - journalMb)
+  return {
+    host: cfg.name,
+    ok: result.ok,
+    disk: Number(read('DISK')) || null,
+    policy: { keepDays, journalMb },
+    journal: { currentMb: journalCurrentMb, capMb: journalMb, freedMb: journalFreedMb },
+    files,
+    filesMb,
+    totalFreedMb: filesMb + journalFreedMb,
+    oldestAt: files.length ? files[files.length - 1].at : null,
+    error: result.ok ? '' : cleanStderr(result.stderr),
+  }
+}
+
+
+/* ---------- log growth watch and user-scheduled auto cleanup ---------- */
+
+async function logGrowthPass() {
+  const config = await loadConfig()
+  const hostsList = (await loadHosts()).hosts
+  if (hostsList.length === 0) return { sampled: 0 }
+  const state = await loadState()
+  const history = state.logSizes ?? {}
+  const alertAt = state.logGrowAlertAt ?? {}
+  const now = Date.now()
+  const threshold = Math.max(50, Number(config.logGrowAlertMb) || 200)
+  const alerts = []
+  let sampled = 0
+
+  for (const cfg of hostsList) {
+    const series = history[cfg.name] ?? []
+    const last = series[series.length - 1]
+    if (last && now - last.at < 25 * 60_000) continue
+    let usage
+    try { usage = await logUsage(cfg) } catch { continue }
+    if (!usage.ok) continue
+    sampled += 1
+    const next = [...series, { at: now, totalMb: usage.totalMb, journalMb: usage.journalMb ?? null }].slice(-48)
+    history[cfg.name] = next
+
+    const hourAgo = next.find(item => now - item.at >= 50 * 60_000 && now - item.at <= 95 * 60_000)
+    if (!hourAgo) continue
+    const growth = usage.totalMb - hourAgo.totalMb
+    if (growth < threshold) continue
+    if (now - (alertAt[cfg.name] ?? 0) < 6 * 3600_000) continue
+    alertAt[cfg.name] = now
+    alerts.push({
+      at: new Date().toISOString(),
+      level: 'warning',
+      kind: 'loggrowth',
+      host: cfg.name,
+      message: `日志 1 小时内增长 ${growth} MB（现在 ${usage.totalMb} MB），可能有服务在刷错误，建议看看日志`,
+    })
+  }
+
+  await patchState({ logSizes: history, logGrowAlertAt: alertAt })
+  if (alerts.length) await appendAlerts(alerts)
+  return { sampled, alerts: alerts.length }
+}
+
+async function logAutoCleanPass() {
+  const config = await loadConfig()
+  if (config.logAutoEnabled !== true) return { skipped: true }
+  const now = new Date()
+  if (now.getHours() !== Math.max(0, Math.min(Number(config.logAutoHour) ?? 3, 23))) return { skipped: true }
+  if (now.getMinutes() !== Math.max(0, Math.min(Number(config.logAutoMinute) ?? 0, 59))) return { skipped: true }
+  const today = now.toISOString().slice(0, 10)
+  const state = await loadState()
+  if (state.logAutoCleanDay === today) return { skipped: true }
+
+  const hostsList = (await loadHosts()).hosts
+  const minDisk = Math.max(50, Math.min(Number(config.logAutoMinDisk) || 80, 99))
+  const results = []
+  for (const cfg of hostsList) {
+    try {
+      const df = await ssh(cfg, "df -P / | awk 'NR==2{gsub(\"%\",\"\",$5);print $5}'", 15_000)
+      const pct = Number(String(df.stdout || '').trim()) || 0
+      if (pct < minDisk) { results.push({ host: cfg.name, skipped: `磁盘 ${pct}% 低于 ${minDisk}%` }); continue }
+      const result = await cleanupDisk(cfg)
+      await appendAudit({ host: cfg.name, action: '自动清理旧日志', detail: `释放 ${result.freedMb ?? 0} MB（${result.before}% → ${result.after}%）`, ok: result.ok, source: 'auto' })
+      results.push({ host: cfg.name, ok: result.ok, freedMb: result.freedMb, before: result.before, after: result.after })
+    } catch (error) {
+      results.push({ host: cfg.name, ok: false, error: String(error?.message || error) })
+    }
+  }
+  await patchState({ logAutoCleanDay: today })
+  if (results.some(item => item.ok)) {
+    await appendAlerts([{
+      at: new Date().toISOString(), level: 'info', kind: 'autoclean', host: results.filter(item => item.ok).map(item => item.host).join(','),
+      message: `按计划自动清理旧日志：${results.filter(item => item.ok).map(item => `${item.host} 释放 ${item.freedMb ?? 0} MB`).join('；')}`,
+    }])
+  }
+  return { results }
+}
+
+export const __logs = { logUsage, cleanupDisk, cleanupPreview }
 
 export const __monitors = { runMonitor, runMonitorPass }
 
@@ -3852,6 +4011,11 @@ export function apply(ctx) {
         uiMode: { type: 'string', enum: ['simple', 'pro'], description: 'panel mode: simple hides technical pages (for non-technical users)' },
         logKeepDays: { type: 'number', description: 'keep rotated logs for N days before cleanup deletes them (default 7)' },
         logJournalMb: { type: 'number', description: 'systemd journal size cap in MB (default 200)' },
+        logAutoEnabled: { type: 'boolean', description: 'run the log cleanup automatically once a day' },
+        logAutoHour: { type: 'number', description: 'auto cleanup hour 0-23 (default 3)' },
+        logAutoMinute: { type: 'number', description: 'auto cleanup minute 0-59 (default 0)' },
+        logAutoMinDisk: { type: 'number', description: 'only auto clean when the disk is at least this percent full (default 80)' },
+        logGrowAlertMb: { type: 'number', description: 'alert when logs grow more than this many MB in an hour (default 200)' },
       },
       async execute(args = {}) {
         const patch = {}
@@ -3865,6 +4029,11 @@ export function apply(ctx) {
         if (args.uiMode === 'simple' || args.uiMode === 'pro') patch.uiMode = args.uiMode
         if (typeof args.logKeepDays === 'number') patch.logKeepDays = Math.max(1, Math.min(Math.round(args.logKeepDays), 90))
         if (typeof args.logJournalMb === 'number') patch.logJournalMb = Math.max(50, Math.min(Math.round(args.logJournalMb), 4096))
+        if (typeof args.logAutoEnabled === 'boolean') patch.logAutoEnabled = args.logAutoEnabled
+        if (typeof args.logAutoHour === 'number') patch.logAutoHour = Math.max(0, Math.min(Math.round(args.logAutoHour), 23))
+        if (typeof args.logAutoMinute === 'number') patch.logAutoMinute = Math.max(0, Math.min(Math.round(args.logAutoMinute), 59))
+        if (typeof args.logAutoMinDisk === 'number') patch.logAutoMinDisk = Math.max(50, Math.min(Math.round(args.logAutoMinDisk), 99))
+        if (typeof args.logGrowAlertMb === 'number') patch.logGrowAlertMb = Math.max(50, Math.min(Math.round(args.logGrowAlertMb), 10240))
         if (typeof args.aiEnabled === 'boolean') patch.aiEnabled = args.aiEnabled
         if (typeof args.aiProvider === 'string') patch.aiProvider = args.aiProvider.slice(0, 80)
         if (typeof args.aiModel === 'string') patch.aiModel = args.aiModel.slice(0, 120)
@@ -4605,6 +4774,8 @@ export function apply(ctx) {
       void runMetricsPass().catch(() => {})
       void runMonitorPass().catch(() => {})
       void checkCertAlerts().catch(() => {})
+      void logGrowthPass().catch(() => {})
+      void logAutoCleanPass().catch(() => {})
     }
     const previous = globalThis.__opsKitScheduler
     if (previous) { clearInterval(previous.handle); clearTimeout(previous.first) }

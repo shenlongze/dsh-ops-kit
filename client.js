@@ -158,6 +158,12 @@ window.__ModuleLoader__.load({
       logCopy: '复制', logCopied: '已复制', logFiltered: '已按条件过滤', logEmpty: '没有匹配的日志',
       logFrames: '行堆栈', logExpand: '展开', logCollapse: '折叠', logExpandAll: '展开全部', logCollapseAll: '折叠全部',
       logUsage: '日志占用', logJournal: 'systemd 日志', logTotal: '/var/log 合计', logTop: '最大的日志文件',
+      cleanPreviewTitle: '将清理这些日志', cleanJournalRow: 'systemd 日志裁剪', cleanFilesRow: '轮转日志文件',
+      cleanColSource: '谁产生的', cleanColFile: '文件', cleanColSize: '大小', cleanColAge: '最后修改', cleanColOwner: '属主',
+      cleanWillFree: '预计释放', cleanConfirm: '确认清理', cleanCancel: '取消', cleanImpact: '只删除超过保留期的历史日志；正在写的日志、业务数据、数据库、配置都不动。',
+      cleanNothing: '没有需要清理的日志（都在保留期内）', cleanSource: '来源', cleanTimeRange: '时间范围',
+      cleanFrom: '最早', cleanAuto: '日志自动清理', cleanAutoOn: '启用（每天定时清理）', cleanAutoAt: '时间',
+      cleanAutoMinDisk: '磁盘超过此百分比才清理', cleanGrow: '日志暴涨告警阈值（MB/小时）',
       logPolicy: '清理策略：删除 {0} 天前的轮转日志，systemd 日志压到 {1}MB', logCleanNow: '按策略清理', logCleanResult: '已释放 {0} MB，磁盘 {1}% → {2}%',
       logNoUsage: '正在读取日志占用…', logNoBig: '没有超过 200KB 的普通日志文件，占用主要来自 systemd 日志。', logUsageHint: '小服务器磁盘容易被日志占满；这里能看到是谁占的，按策略清理只删旧日志。',
       logKeepDays: '保留天数', logJournalMb: 'systemd 上限（MB）', logPolicySaved: '已保存',
@@ -273,6 +279,12 @@ window.__ModuleLoader__.load({
       logCopy: 'Copy', logCopied: 'Copied', logFiltered: 'filtered', logEmpty: 'No matching lines',
       logFrames: 'stack lines', logExpand: 'Show', logCollapse: 'Hide', logExpandAll: 'Expand all', logCollapseAll: 'Collapse all',
       logUsage: 'Log usage', logJournal: 'systemd journal', logTotal: '/var/log total', logTop: 'Largest log files',
+      cleanPreviewTitle: 'These logs will be removed', cleanJournalRow: 'systemd journal trim', cleanFilesRow: 'Rotated log files',
+      cleanColSource: 'Produced by', cleanColFile: 'File', cleanColSize: 'Size', cleanColAge: 'Modified', cleanColOwner: 'Owner',
+      cleanWillFree: 'Frees about', cleanConfirm: 'Clean now', cleanCancel: 'Cancel', cleanImpact: 'Only logs older than the retention window are removed. Live logs, business data, databases and config are untouched.',
+      cleanNothing: 'Nothing to clean — everything is inside the retention window', cleanSource: 'Source', cleanTimeRange: 'Range',
+      cleanFrom: 'oldest', cleanAuto: 'Automatic log cleanup', cleanAutoOn: 'Enabled (runs daily)', cleanAutoAt: 'At',
+      cleanAutoMinDisk: 'Only when disk is above', cleanGrow: 'Growth alert threshold (MB/hour)',
       logPolicy: 'Cleanup: delete rotated logs older than {0} days, vacuum the journal to {1}MB', logCleanNow: 'Clean by policy', logCleanResult: 'Freed {0} MB, disk {1}% → {2}%',
       logNoUsage: 'Reading log usage…', logNoBig: 'No single log file over 200 KB — the space is mostly the systemd journal.', logUsageHint: 'Small servers fill up with logs; this shows what takes the space, and the cleanup only removes old files.',
       logKeepDays: 'Keep days', logJournalMb: 'Journal cap (MB)', logPolicySaved: 'Saved',
@@ -655,6 +667,8 @@ window.__ModuleLoader__.load({
       const [logCount, setLogCount] = React.useState(0)
       const [logUsageData, setLogUsageData] = React.useState(null)
       const [logPolicyBusy, setLogPolicyBusy] = React.useState(false)
+      const [cleanPreview, setCleanPreview] = React.useState(null)
+      const [cleanBusy, setCleanBusy] = React.useState(false)
       const [logAuto, setLogAuto] = React.useState(false)
       const [sslDomain, setSslDomain] = React.useState('')
       const [sslResult, setSslResult] = React.useState(null)
@@ -1652,7 +1666,7 @@ window.__ModuleLoader__.load({
               : null,
             h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void recheckOne(host, state.failing[0] || { id: state.list[0]?.id }) } }, T.actionRecheck),
-              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void cleanupHost(host.name) } }, T.actionClean),
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void openCleanPreview(host.name) } }, T.actionClean),
               webMonitor
                 ? h('button', { className: 'ops-btn ops-btn-sm', title: T.actionRestartHint, onClick: () => { void restartWebFor(host, webMonitor) } }, T.actionRestartWeb)
                 : null,
@@ -2013,6 +2027,26 @@ window.__ModuleLoader__.load({
         catch { setLogUsageData(null) }
       }
 
+      const openCleanPreview = async (host) => {
+        setCleanBusy(true)
+        try {
+          const data = await api(`cleanup-preview?host=${encodeURIComponent(host || cHost || hosts[0]?.name)}`, {}, 90_000)
+          setCleanPreview(data)
+        } catch (e) { setError(String(e.message || e)) } finally { setCleanBusy(false) }
+      }
+
+      const confirmClean = async () => {
+        if (!cleanPreview) return
+        setCleanBusy(true)
+        try {
+          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: cleanPreview.host, confirm: true }) }, timeoutFor('action') * 3)
+          setNotice(T.logCleanResult.replace('{0}', data.freedMb ?? 0).replace('{1}', data.before ?? '?').replace('{2}', data.after ?? '?'))
+          setTimeout(() => setNotice(''), 5000)
+          setCleanPreview(null)
+          await loadLogUsage()
+        } catch (e) { setError(String(e.message || e)) } finally { setCleanBusy(false) }
+      }
+
       const cleanByPolicy = async () => {
         const keep = Number(config.logKeepDays) || 7
         const journal = Number(config.logJournalMb) || 200
@@ -2040,7 +2074,7 @@ window.__ModuleLoader__.load({
             logUsageData?.disk !== null && logUsageData?.disk !== undefined ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, `磁盘 ${logUsageData.disk}%`) : null),
           h('span', { className: 'ops-chips' },
             h('button', { className: 'ops-btn ops-btn-sm', disabled: logPolicyBusy, onClick: () => { void loadLogUsage() } }, T.fsRefresh),
-            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: logPolicyBusy, onClick: () => { void cleanByPolicy() } }, logPolicyBusy ? T.cleaning : T.logCleanNow))),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: cleanBusy, onClick: () => { void openCleanPreview(cHost) } }, cleanBusy ? T.reading : T.logCleanNow))),
         h('div', { className: 'ops-card-b' },
           logUsageData
             ? h('div', null,
@@ -2925,6 +2959,22 @@ const termKey = (event) => {
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: chBusy === 'add', onClick: () => { void saveChannel() } }, chBusy === 'add' ? T.reading : T.channelAdd)),
             h('p', { className: 'ops-sub', style: { margin: '8px 0 0' } }, T.channelHint))),
         h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.cleanAuto),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.save)),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips', style: { flexWrap: 'wrap' } },
+              h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+                h('input', { type: 'checkbox', checked: config.logAutoEnabled === true, onChange: e => setConfig({ ...config, logAutoEnabled: e.target.checked }) }),
+                T.cleanAutoOn),
+              h('label', { className: 'ops-sub' }, T.cleanAutoAt,
+                h('input', { className: 'ops-input', type: 'number', min: 0, max: 23, value: config.logAutoHour ?? 3, style: { width: '64px' }, onChange: e => setConfig({ ...config, logAutoHour: Number(e.target.value) }) }),
+                h('span', null, ' : '),
+                h('input', { className: 'ops-input', type: 'number', min: 0, max: 59, value: config.logAutoMinute ?? 0, style: { width: '64px' }, onChange: e => setConfig({ ...config, logAutoMinute: Number(e.target.value) }) })),
+              h('label', { className: 'ops-sub' }, T.cleanAutoMinDisk,
+                h('input', { className: 'ops-input', type: 'number', min: 50, max: 99, value: config.logAutoMinDisk ?? 80, style: { width: '64px' }, onChange: e => setConfig({ ...config, logAutoMinDisk: Number(e.target.value) }) })),
+              h('label', { className: 'ops-sub' }, T.cleanGrow,
+                h('input', { className: 'ops-input', type: 'number', min: 50, max: 10240, value: config.logGrowAlertMb ?? 200, style: { width: '80px' }, onChange: e => setConfig({ ...config, logGrowAlertMb: Number(e.target.value) }) }))))),
+        h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.logUsage),
             h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.save)),
           h('div', { className: 'ops-card-b' },
@@ -3406,6 +3456,36 @@ const termKey = (event) => {
           h('div', { className: 'ops-chips', style: { marginTop: '12px', justifyContent: 'flex-end' } },
             h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setFsPreview(null) }, T.fsPreviewClose)))) : null
 
+      const cleanPreviewView = cleanPreview ? h('div', { className: 'ops-modal-mask', onClick: () => setCleanPreview(null) },
+        h('div', { className: 'ops-modal', style: { width: 'min(860px, 100%)' }, onClick: event => event.stopPropagation() },
+          h('div', { className: 'ops-modal-h' },
+            h('span', { className: 'ops-modal-title' }, `${T.cleanPreviewTitle} · ${cleanPreview.host}`),
+            h('button', { className: 'ops-modal-x', onClick: () => setCleanPreview(null) }, '✕')),
+          h('div', { className: 'ops-modal-row' }, h('b', null, T.cleanWillFree), h('span', { className: 'ops-ok' }, `${cleanPreview.totalFreedMb || 0} MB`)),
+          cleanPreview.journal?.freedMb
+            ? h('div', { className: 'ops-modal-row' }, h('b', null, T.cleanJournalRow), h('span', null,
+                `${cleanPreview.journal.currentMb} MB → ${cleanPreview.journal.capMb} MB（释放 ${cleanPreview.journal.freedMb} MB）`))
+            : null,
+          cleanPreview.files?.length
+            ? h('div', { style: { marginTop: '8px' } },
+                h('div', { className: 'ops-sub', style: { marginBottom: '4px' } }, `${T.cleanFilesRow}（${cleanPreview.files.length} 个，共 ${cleanPreview.filesMb} MB）`),
+                h('div', { className: 'ops-fm-tablewrap', style: { maxHeight: '40vh' } },
+                  h('table', { className: 'ops-fm-table' },
+                    h('thead', null, h('tr', null,
+                      h('th', null, T.cleanColFile), h('th', null, T.cleanColSource), h('th', null, T.cleanColSize),
+                      h('th', null, T.cleanColAge), h('th', null, T.cleanColOwner))),
+                    h('tbody', null, ...cleanPreview.files.map(file => h('tr', { key: file.path },
+                      h('td', { className: 'ops-mono', style: { fontSize: '11.5px' } }, file.path),
+                      h('td', null, file.source),
+                      h('td', null, `${file.sizeMb} MB`),
+                      h('td', null, fmt(file.at)),
+                      h('td', null, file.owner)))))))
+            : h('p', { className: 'ops-empty' }, T.cleanNothing),
+          h('p', { className: 'ops-sub', style: { margin: '10px 0 0', fontSize: '12px' } }, T.cleanImpact),
+          h('div', { className: 'ops-chips', style: { marginTop: '14px', justifyContent: 'flex-end' } },
+            h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setCleanPreview(null) }, T.cleanCancel),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: cleanBusy, onClick: () => { void confirmClean() } }, cleanBusy ? T.cleaning : T.cleanConfirm)))) : null
+
       return h('div', { className: 'ops-page' },
         h('style', null, CSS),
         header,
@@ -3414,7 +3494,8 @@ const termKey = (event) => {
         body,
         monitorDialogView,
         fsEditView,
-        fsPreviewView)
+        fsPreviewView,
+        cleanPreviewView)
     }
 
     /** Keeps a render error visible instead of leaving an empty page. */
