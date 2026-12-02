@@ -253,6 +253,7 @@ window.__ModuleLoader__.load({
 .ops-card-b{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
 .ops-dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-dot.ok{background:var(--dsw-alias-success,#4ac97e)}
+.ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .ops-dot.warn{background:var(--dsw-alias-warning,#e5b650)}
 .ops-dot.bad{background:var(--dsw-alias-danger,#ff6b6b)}
 .ops-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -298,6 +299,7 @@ window.__ModuleLoader__.load({
 .ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
 .ops-progress{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
 .ops-progress i{display:block;height:100%;background:var(--dsw-alias-accent,#4c8dff);transition:width .2s}
+.ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .ops-dot.warn{background:#f0b232}
 .ops-dot.unknown{background:#6b7280}
 .ops-fm{display:flex;gap:12px;align-items:flex-start}
@@ -395,40 +397,130 @@ window.__ModuleLoader__.load({
         .replace(/\r(?!\n)/g, '')
     }
 
-    function Chart({ rows, series, title, unit = '%', max = 100 }) {
-      const W = 520, H = 110, P = 6
-      const drawn = (series || []).map(item => ({
+    function downsample(values, limit = 180) {
+      if (values.length <= limit) return values
+      const step = Math.ceil(values.length / limit)
+      const out = []
+      for (let i = 0; i < values.length; i += step) out.push(values[i])
+      return out
+    }
+
+    function Chart({ rows, series, title, unit = '%', max = 100, thresholds = [], showTime = true }) {
+      const React = window.React
+      const [hover, setHover] = React.useState(null)
+      const W = 560, H = 170
+      const LEFT = 34, RIGHT = 8, TOP = 8, BOTTOM = 22
+      const innerW = W - LEFT - RIGHT
+      const innerH = H - TOP - BOTTOM
+
+      const prepared = (series || []).map(item => ({
         ...item,
-        points: rows.map(row => row[item.field]).filter(v => typeof v === 'number'),
+        points: downsample(rows.map(row => row[item.field])).map((value, index) => ({ value, index })),
       })).filter(item => item.points.length > 0)
 
-      if (drawn.length === 0) {
+      if (prepared.length === 0) {
         return h('div', { className: 'ops-chart-wrap' },
           h('div', { className: 'ops-chart-h' }, h('span', null, title), h('span', null, '—')),
           h('p', { className: 'ops-empty' }, T.noData))
       }
 
-      const peak = Math.max(max || 0, ...drawn.flatMap(item => item.points))
-      const top = peak > 0 ? peak : 1
-      const poly = (points) => {
-        const step = points.length > 1 ? (W - P * 2) / (points.length - 1) : 0
-        return points.map((value, index) => {
-          const x = P + index * step
-          const y = P + (H - P * 2) * (1 - Math.min(1, value / top))
-          return `${x.toFixed(1)},${y.toFixed(1)}`
-        }).join(' ')
+      const flat = prepared.flatMap(item => item.points.map(point => point.value))
+      const peak = Math.max(...flat, 1)
+      const niceCeil = (value) => {
+        if (value <= 1) return 1
+        const magnitude = Math.pow(10, Math.floor(Math.log10(value)))
+        const normalised = value / magnitude
+        const step = normalised <= 1 ? 1 : normalised <= 2 ? 2 : normalised <= 5 ? 5 : 10
+        return step * magnitude
       }
-      const legend = drawn.map(item => {
-        const last = item.points[item.points.length - 1]
-        return `${item.label || item.field} ${last.toFixed(1)}${unit}`
+      const top = max ? Math.max(max, peak) : niceCeil(peak)
+      const n = Math.max(...prepared.map(item => item.points.length))
+      const xOf = (index) => LEFT + (n > 1 ? (innerW * index) / (n - 1) : innerW / 2)
+      const yOf = (value) => TOP + innerH * (1 - Math.min(1, Math.max(0, value / top)))
+
+      const legend = prepared.map(item => {
+        const last = item.points[item.points.length - 1]?.value
+        return `${item.label || item.field} ${typeof last === 'number' ? last.toFixed(1) : '—'}${unit}`
       }).join(' · ')
+
+      const gridValues = [0, 0.25, 0.5, 0.75, 1].map(ratio => Math.round(top * ratio * 10) / 10)
+      const firstTs = rows[0]?.ts
+      const lastTs = rows[rows.length - 1]?.ts
+      const timeLabel = (ts) => {
+        if (!ts) return ''
+        const date = new Date(ts)
+        return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+      }
+
+      const onMove = (event) => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
+        const width = W - LEFT - RIGHT
+        const x = ratio * W - LEFT
+        const index = n > 1 ? Math.round((x / width) * (n - 1)) : 0
+        setHover(Math.min(n - 1, Math.max(0, index)))
+      }
+
+      const hoverValues = hover === null ? [] : prepared.map(item => ({
+        label: item.label || item.field,
+        color: item.color,
+        value: item.points[Math.min(hover, item.points.length - 1)]?.value,
+      }))
+      const hoverTs = rows[Math.min(rows.length - 1, hover ?? 0)]?.ts
 
       return h('div', { className: 'ops-chart-wrap' },
         h('div', { className: 'ops-chart-h' }, h('span', null, title), h('span', null, legend)),
-        h('svg', { className: 'ops-chart', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' },
-          h('line', { x1: P, y1: H - P, x2: W - P, y2: H - P, stroke: 'var(--dsw-alias-border,#3a3f45)', strokeWidth: 1 }),
-          h('line', { x1: P, y1: P, x2: W - P, y2: P, stroke: 'var(--dsw-alias-border,#3a3f45)', strokeWidth: 1, strokeDasharray: '3 4' }),
-          ...drawn.map(item => h('polyline', { key: item.field, points: poly(item.points), fill: 'none', stroke: item.color, strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round' }))))
+        h('div', { style: { position: 'relative' } },
+          h('svg', {
+            className: 'ops-chart',
+            viewBox: `0 0 ${W} ${H}`,
+            preserveAspectRatio: 'none',
+            onMouseMove: onMove,
+            onMouseLeave: () => setHover(null),
+          },
+            ...gridValues.map((value) => h('g', { key: 'g' + value },
+              h('line', {
+                x1: LEFT, y1: yOf(value), x2: W - RIGHT, y2: yOf(value),
+                stroke: 'var(--dsw-alias-border,#3a3f45)', strokeWidth: 1, strokeOpacity: value === 0 ? 1 : 0.35,
+                vectorEffect: 'non-scaling-stroke',
+              }),
+              h('text', { x: 2, y: yOf(value) + 3, fill: 'var(--dsw-alias-text-secondary,#9aa0a6)', fontSize: 9 }, String(value)))),
+            ...(thresholds || []).map((line, i) => h('line', {
+              key: 't' + i,
+              x1: LEFT, y1: yOf(line.value), x2: W - RIGHT, y2: yOf(line.value),
+              stroke: line.color || 'var(--dsw-alias-warning,#e5b650)',
+              strokeWidth: 1, strokeDasharray: '4 4', strokeOpacity: 0.7, vectorEffect: 'non-scaling-stroke',
+            })),
+            showTime && firstTs ? h('text', { x: LEFT, y: H - 6, fill: 'var(--dsw-alias-text-secondary,#9aa0a6)', fontSize: 9 }, timeLabel(firstTs)) : null,
+            showTime && lastTs ? h('text', { x: W - RIGHT, y: H - 6, textAnchor: 'end', fill: 'var(--dsw-alias-text-secondary,#9aa0a6)', fontSize: 9 }, timeLabel(lastTs)) : null,
+            ...prepared.map(item => {
+              const line = item.points.map(point => `${xOf(point.index).toFixed(1)},${yOf(point.value).toFixed(1)}`).join(' ')
+              const area = `M ${LEFT},${TOP + innerH} L ${item.points.map(point => `${xOf(point.index).toFixed(1)},${yOf(point.value).toFixed(1)}`).join(' L ')} L ${xOf(item.points.length - 1).toFixed(1)},${TOP + innerH} Z`
+              return h('g', { key: item.field },
+                h('path', { d: area, fill: item.color, fillOpacity: 0.12, stroke: 'none' }),
+                h('polyline', { points: line, fill: 'none', stroke: item.color, strokeWidth: 1.8, strokeLinejoin: 'round', strokeLinecap: 'round' }))
+            }),
+            hover === null ? null : h('line', {
+              x1: xOf(hover), y1: TOP, x2: xOf(hover), y2: TOP + innerH,
+              stroke: 'var(--dsw-alias-text-secondary,#9aa0a6)', strokeWidth: 1, strokeDasharray: '3 3',
+            }),
+            hover === null ? null : prepared.map(item => h('circle', {
+              key: 'c' + item.field,
+              cx: xOf(Math.min(hover, item.points.length - 1)),
+              cy: yOf(item.points[Math.min(hover, item.points.length - 1)]?.value ?? 0),
+              r: 2.5, fill: item.color,
+            }))),
+          hover === null ? null : h('div', {
+            className: 'ops-chart-tip',
+            style: {
+              left: `${(xOf(hover) / W) * 100}%`,
+              transform: (xOf(hover) / W) > 0.6 ? 'translateX(-100%)' : 'none',
+            },
+          },
+            h('div', { className: 'ops-dim', style: { fontSize: '11px', marginBottom: '2px' } }, timeLabel(hoverTs)),
+            ...hoverValues.map(item => h('div', { key: item.label, style: { fontSize: '12px' } },
+              h('span', { style: { color: item.color } }, '● '),
+              `${item.label} ${typeof item.value === 'number' ? item.value.toFixed(1) : '—'}${unit}`)))))
     }
 
     /** Byte-rate per second between consecutive samples, in KB/s. */
@@ -1282,13 +1374,37 @@ window.__ModuleLoader__.load({
         ? `${Math.floor(lastSample.uptimeSec / 86400)} 天 ${Math.floor((lastSample.uptimeSec % 86400) / 3600)} 小时`
         : '—'
 
-      const monitorSummary = h('div', { className: 'ops-cards' },
-        h('div', { className: 'ops-num' }, h('b', null, lastSample?.load1 !== null && lastSample?.load1 !== undefined ? String(lastSample.load1) : '—'), h('span', null, '负载（1 分钟）')),
-        h('div', { className: 'ops-num' }, h('b', null, [lastSample?.load5, lastSample?.load15].every(v => v === null || v === undefined) ? '—' : `${lastSample?.load5 ?? '—'} / ${lastSample?.load15 ?? '—'}`), h('span', null, '负载 5 / 15 分钟')),
-        h('div', { className: 'ops-num' }, h('b', null, lastSample?.procs !== null && lastSample?.procs !== undefined ? String(lastSample.procs) : '—'), h('span', null, '进程数')),
-        h('div', { className: 'ops-num' }, h('b', null, lastSample?.tcp !== null && lastSample?.tcp !== undefined ? String(lastSample.tcp) : '—'), h('span', null, 'TCP 连接')),
-        h('div', { className: 'ops-num' }, h('b', null, lastSample?.swap !== null && lastSample?.swap !== undefined ? lastSample.swap + '%' : '—'), h('span', null, 'Swap 使用')),
-        h('div', { className: 'ops-num' }, h('b', null, uptimeText), h('span', null, '已运行')))
+      const trend = (field) => {
+        const values = enriched.map(row => row[field]).filter(value => typeof value === 'number')
+        if (values.length < 4) return null
+        const half = Math.floor(values.length / 2)
+        const before = values.slice(0, half).reduce((sum, value) => sum + value, 0) / Math.max(1, half)
+        const after = values.slice(half).reduce((sum, value) => sum + value, 0) / Math.max(1, values.length - half)
+        const delta = after - before
+        if (Math.abs(delta) < 1) return { text: '持平', className: 'ops-dim' }
+        return { text: `${delta > 0 ? '↑' : '↓'}${Math.abs(delta).toFixed(1)}`, className: delta > 0 ? 'ops-warn' : 'ops-ok' }
+      }
+
+      const trendValue = (field, unitText = '%') => {
+        const info = trend(field)
+        return info ? h('em', { className: info.className, style: { fontSize: '11px', fontStyle: 'normal', marginLeft: '6px' } }, info.text) : null
+      }
+
+      const lastAt = lastSample?.ts ? fmt(new Date(lastSample.ts).toISOString()) : '—'
+
+      const monitorSummary = h('div', null,
+        h('div', { className: 'ops-cards' },
+          h('div', { className: 'ops-num' }, h('b', null, `${pct(lastSample?.cpu)}${''}`), h('span', null, T.cpu, trendValue('cpu'))),
+          h('div', { className: 'ops-num' }, h('b', null, pct(lastSample?.mem)), h('span', null, T.mem, trendValue('mem'))),
+          h('div', { className: 'ops-num' }, h('b', null, pct(lastSample?.disk)), h('span', null, T.disk, trendValue('disk'))),
+          h('div', { className: 'ops-num' }, h('b', null, lastSample?.load1 !== null && lastSample?.load1 !== undefined ? String(lastSample.load1) : '—'), h('span', null, '负载（1 分钟）', trendValue('load1', '')))),
+        h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+          h('span', { className: 'ops-dim' }, `负载 ${lastSample?.load1 ?? '—'} / ${lastSample?.load5 ?? '—'} / ${lastSample?.load15 ?? '—'}`),
+          h('span', { className: 'ops-dim' }, `进程 ${lastSample?.procs ?? '—'}`),
+          h('span', { className: 'ops-dim' }, `TCP ${lastSample?.tcp ?? '—'}`),
+          h('span', { className: 'ops-dim' }, `Swap ${lastSample?.swap ?? '—'}%`),
+          h('span', { className: 'ops-dim' }, `已运行 ${uptimeText}`),
+          h('span', { className: 'ops-chip' }, `最近采样 ${lastAt}`)))
 
       const monitorView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         h('div', { className: 'ops-chips' },
@@ -1298,16 +1414,20 @@ window.__ModuleLoader__.load({
             h('button', { key: hours, className: `ops-tab${mHours === hours ? ' on' : ''}`, onClick: () => setMHours(hours) }, label))),
         monitorSummary,
         h('div', { className: 'ops-grid2' },
-          h(Chart, { rows: enriched, title: T.cpu + ' %', max: 100, series: [{ field: 'cpu', label: T.cpu, color: 'var(--dsw-alias-accent,#4c8dff)' }] }),
-          h(Chart, { rows: enriched, title: '内存 / Swap %', max: 100, series: [
-            { field: 'mem', label: T.mem, color: 'var(--dsw-alias-accent,#4c8dff)' },
-            { field: 'swap', label: 'Swap', color: 'var(--dsw-alias-warning,#e5b650)' },
-          ] }),
-          h(Chart, { rows: enriched, title: T.disk + ' %', max: 100, series: [{ field: 'disk', label: T.disk, color: 'var(--dsw-alias-accent,#4c8dff)' }] }),
+          h(Chart, { rows: enriched, title: T.cpu + ' %', max: 100, thresholds: [{ value: 80 }, { value: 90, color: 'var(--dsw-alias-danger,#ff6b6b)' }],
+            series: [{ field: 'cpu', label: T.cpu, color: 'var(--dsw-alias-accent,#4c8dff)' }] }),
+          h(Chart, { rows: enriched, title: '内存 / Swap %', max: 100, thresholds: [{ value: 80 }, { value: 90, color: 'var(--dsw-alias-danger,#ff6b6b)' }],
+            series: [
+              { field: 'mem', label: T.mem, color: 'var(--dsw-alias-accent,#4c8dff)' },
+              { field: 'swap', label: 'Swap', color: 'var(--dsw-alias-warning,#e5b650)' },
+            ] }),
+          h(Chart, { rows: enriched, title: T.disk + ' %', max: 100, thresholds: [{ value: 75 }, { value: 90, color: 'var(--dsw-alias-danger,#ff6b6b)' }],
+            series: [{ field: 'disk', label: T.disk, color: 'var(--dsw-alias-accent,#4c8dff)' }] }),
           h(Chart, { rows: enriched, title: '网络 KB/s', unit: ' KB/s', series: [
             { field: 'rxRate', label: '入', color: 'var(--dsw-alias-success,#4ac97e)' },
             { field: 'txRate', label: '出', color: 'var(--dsw-alias-warning,#e5b650)' },
-          ] }),
+          ] })),
+        h('div', { className: 'ops-grid2' },
           h(Chart, { rows: enriched, title: '磁盘读写 KB/s', unit: ' KB/s', series: [
             { field: 'ioReadRate', label: '读', color: 'var(--dsw-alias-accent,#4c8dff)' },
             { field: 'ioWriteRate', label: '写', color: 'var(--dsw-alias-danger,#ff6b6b)' },

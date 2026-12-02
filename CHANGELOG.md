@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Monitor tab redesign: charts get a y axis with gridlines, time labels, warning
+  and critical threshold lines, area fill and a hover tooltip; the summary keeps
+  four numbers with a half-window trend plus one text line for the rest, and the
+  header shows the last sample time.
 - Maintenance windows per host (30 min / 2 h / end) — alerts are still recorded
   but not delivered while active.
 - Acknowledge a failing monitor (no repeat notifications until it recovers) or
