@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Monitors follow the Nagios plugin contract: exit 0/1/2/3 maps to OK / WARNING /
+  CRITICAL / UNKNOWN, and `message | key=value;warn;crit` performance data is
+  parsed and stored with the result.
+- Retries: a monitor alerts only after N consecutive failures (default 3,
+  per-monitor `maxAttempts`), and a recovery alert is sent when it comes back.
+- Unreachable host suppresses all of its monitors (one host-level alert instead
+  of one per check).
+- Stale results (older than 3 intervals) render as UNKNOWN, not green.
 - File transfers: resumable chunked upload with a progress bar (4 MB chunks,
   `.part` kept on the host), chunked download with progress, 100 MB ceiling.
 - Favourites and recent paths per host (kept in the browser).

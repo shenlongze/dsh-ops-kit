@@ -803,6 +803,7 @@ function createApiHandler({ connection } = {}) {
           if (body.target !== undefined) monitor.target = String(body.target).trim().slice(0, 200)
           if (body.label !== undefined) monitor.label = String(body.label).trim().slice(0, 40)
           if (body.intervalMinutes !== undefined) monitor.intervalMinutes = Math.max(1, Math.min(Number(body.intervalMinutes) || 5, 1440))
+          if (body.maxAttempts !== undefined) monitor.maxAttempts = Math.max(1, Math.min(Number(body.maxAttempts) || 3, 10))
           if (body.language !== undefined) monitor.language = ['shell', 'python', 'js'].includes(body.language) ? body.language : monitor.language
           if (body.script !== undefined) monitor.script = String(body.script).slice(0, 4000)
           await saveMonitors(all)
@@ -838,6 +839,7 @@ function createApiHandler({ connection } = {}) {
           target: String(body.target ?? '').trim().slice(0, 200),
           label: String(body.label ?? '').trim().slice(0, 40),
           intervalMinutes: Math.max(1, Math.min(Number(body.intervalMinutes) || 5, 1440)),
+          maxAttempts: Math.max(1, Math.min(Number(body.maxAttempts) || 3, 10)),
           createdAt: new Date().toISOString(),
           ...(['shell', 'python', 'js'].includes(body.language) ? { language: body.language } : {}),
           ...(body.script ? { script: String(body.script).slice(0, 4000) } : {}),
@@ -2314,6 +2316,8 @@ async function downloadChunk(cfg, path, offset, length) {
   return { host: cfg.name, path: target, size, offset: start, base64: String(result.stdout || '').replace(/\s+/g, '') }
 }
 
+export const __monitors = { runMonitor, runMonitorPass }
+
 export const __files = { readTextFile, writeTextFile, fsAction, listDir, uploadStatus, uploadChunk, uploadFinish, downloadChunk }
 
 export const __terminal = { openTerminal, terminalPoll, terminalInput, terminalResize, terminalClose }
@@ -2514,7 +2518,11 @@ async function saveMonitors(all) {
   await writeFile(monitorsFile(), JSON.stringify(all, null, 2) + '\n', 'utf8')
 }
 
-/** Run one check on a host; returns ok, latency and a short detail. */
+/**
+ * Run one check. Levels follow the Nagios plugin contract:
+ * 0 ok, 1 warning, 2 critical, 3 unknown. Monitors may also emit
+ * `message | key=value;warn;crit;min;max` performance data.
+ */
 async function runMonitor(cfg, monitor) {
   const started = Date.now()
   const type = String(monitor.type || '')
@@ -2542,26 +2550,61 @@ async function runMonitor(cfg, monitor) {
   const result = await ssh(cfg, command, 15_000)
   const ms = Date.now() - started
   const out = String(result.stdout || '').trim()
-  let ok = false
+  let level = 'ok'
   let detail = out
+  let perf = null
+
   if (type === 'http') {
     const [code, time] = out.split(/\s+/)
-    ok = Number(code) >= 200 && Number(code) < 400
+    const status = Number(code)
+    level = status >= 200 && status < 400 ? 'ok' : status >= 400 && status < 500 ? 'warn' : 'crit'
     detail = `HTTP ${code}${time ? ` · ${Math.round(Number(time) * 1000)}ms` : ''}`
+    if (time) perf = { time: { value: Math.round(Number(time) * 1000), unit: 'ms' } }
   } else if (type === 'port') {
-    ok = /OPEN/.test(out)
-    detail = ok ? '端口开放' : '端口不通'
+    level = /OPEN/.test(out) ? 'ok' : 'crit'
+    detail = level === 'ok' ? '端口开放' : '端口不通'
   } else if (type === 'process') {
-    ok = /RUNNING/.test(out)
-    detail = ok ? '进程存在' : '进程不存在'
+    level = /RUNNING/.test(out) ? 'ok' : 'crit'
+    detail = level === 'ok' ? '进程存在' : '进程不存在'
   } else if (type === 'service') {
-    ok = out === 'active'
-    detail = out || 'unknown'
+    if (out === 'active') { level = 'ok'; detail = 'active' }
+    else if (out === 'failed') { level = 'crit'; detail = 'failed' }
+    else if (out === 'inactive' || out === 'deactivating') { level = 'warn'; detail = out }
+    else { level = 'unknown'; detail = out || 'unknown' }
   } else if (type === 'script') {
-    ok = result.code === 0
-    detail = ok ? (out.split('\n').filter(Boolean).pop() || '脚本返回 0').slice(0, 120) : `exit ${result.code}${out ? ' · ' + out.split('\n').filter(Boolean).pop().slice(0, 80) : ''}`
+    const code = result.code
+    level = code === 0 ? 'ok' : code === 1 ? 'warn' : code === 2 ? 'crit' : 'unknown'
+    const lines = out.split('\n').filter(Boolean)
+    const first = lines[0] || ''
+    const pipe = first.indexOf('|')
+    const message = (pipe >= 0 ? first.slice(0, pipe) : first).trim()
+    const perfText = pipe >= 0 ? first.slice(pipe + 1) : ''
+    if (perfText) {
+      perf = {}
+      for (const chunk of perfText.split(/\s+/)) {
+        const match = chunk.match(/^([^=]+)=([0-9.]+)[^;]*(?:;([0-9.]+))?(?:;([0-9.]+))?/)
+        if (match) perf[match[1]] = { value: Number(match[2]), warn: Number(match[3]) || null, crit: Number(match[4]) || null }
+      }
+      if (Object.keys(perf).length === 0) perf = null
+    }
+    detail = level === 'ok'
+      ? (message || '脚本返回 0')
+      : `${message || '失败'}（退出码 ${code}）`
   }
-  return { at: new Date().toISOString(), ok, ms, detail, code: result.code }
+
+  if (perf && typeof perf.time === 'undefined' && ms > 0) {
+    perf.duration = { value: ms, unit: 'ms' }
+  }
+
+  return {
+    at: new Date().toISOString(),
+    ok: level === 'ok',
+    level,
+    ms,
+    detail: String(detail).slice(0, 200),
+    code: result.code,
+    perf,
+  }
 }
 
 /** Run every monitor of every host that is due, and record alerts on change. */
@@ -2572,61 +2615,101 @@ async function runMonitorPass(force = false) {
   if (!force && !(await acquireLock('.monitor-pass.lock', 4 * 60_000))) return { ran: 0, changed: [] }
   monitorPassRunning = true
   try {
-  const all = await loadMonitors()
-  const hostsList = (await loadHosts()).hosts
-  const state = await loadState()
-  const lastRun = state.monitorLastRun ?? {}
-  const changed = []
-  let ran = 0
+    const all = await loadMonitors()
+    const hostsList = (await loadHosts()).hosts
+    const state = await loadState()
+    const lastRun = state.monitorLastRun ?? {}
+    const changed = []
+    let ran = 0
 
-  for (const cfg of hostsList) {
-    const list = all[cfg.name] || []
-    if (list.length === 0) continue
-    for (const monitor of list) {
-      const interval = Math.max(1, Number(monitor.intervalMinutes) || 5) * 60_000
-      const previous = lastRun[monitor.id] ?? 0
-      if (!force && Date.now() - previous < interval) continue
-      let result
-      try {
-        result = await runMonitor(cfg, monitor)
-      } catch (error) {
-        result = { at: new Date().toISOString(), ok: false, ms: 0, detail: String(error?.message || error), code: 1 }
+    for (const cfg of hostsList) {
+      const list = all[cfg.name] || []
+      if (list.length === 0) continue
+
+      // A host that cannot be reached suppresses its own checks: one alert
+      // instead of one per monitor (Zabbix trigger dependencies, simplified).
+      const probe = await ssh(cfg, 'echo ok', 10_000)
+      if (!probe.ok) {
+        const suppressedAt = state.monitorSuppressed?.[cfg.name] ?? 0
+        if (Date.now() - suppressedAt > 30 * 60_000) {
+          changed.push({
+            at: new Date().toISOString(), level: 'critical', kind: 'host', host: cfg.name,
+            message: `主机不可达（${cleanStderr(probe.stderr).slice(0, 80) || 'SSH 失败'}），该主机的 ${list.length} 项检查已抑制`,
+          })
+          await patchState({ monitorSuppressed: { ...(state.monitorSuppressed ?? {}), [cfg.name]: Date.now() } })
+        }
+        for (const monitor of list) {
+          monitor.last = { at: new Date().toISOString(), ok: false, level: 'unknown', ms: 0, detail: '主机不可达，已抑制' }
+          monitor.lastOk = false
+          monitor.suppressed = true
+        }
+        await saveMonitors(all)
+        continue
       }
-      lastRun[monitor.id] = Date.now()
-      ran += 1
-      monitor.last = result
-      const wasOk = monitor.lastOk
-      monitor.lastOk = result.ok
-      if (result.ok !== wasOk && wasOk !== undefined) {
+
+      for (const monitor of list) {
+        const interval = Math.max(1, Number(monitor.intervalMinutes) || 5) * 60_000
+        const previous = lastRun[monitor.id] ?? 0
+        if (!force && Date.now() - previous < interval) continue
+        let result
+        try {
+          result = await runMonitor(cfg, monitor)
+        } catch (error) {
+          result = { at: new Date().toISOString(), ok: false, level: 'unknown', ms: 0, detail: String(error?.message || error), code: 1 }
+        }
+        lastRun[monitor.id] = Date.now()
+        ran += 1
+        monitor.suppressed = false
+        monitor.last = result
+        monitor.lastOk = result.ok
+
+        // Nagios-style retry: alert only after N consecutive non-ok checks.
+        const maxAttempts = Math.max(1, Math.min(Number(monitor.maxAttempts) || 3, 10))
+        if (result.ok) {
+          monitor.attempts = 0
+          if (monitor.alerted) {
+            monitor.alerted = false
+            changed.push({
+              at: result.at, level: 'info', kind: 'recovered', host: cfg.name,
+              message: `${monitor.label || monitor.type + ' ' + monitor.target} 恢复正常（${result.detail}）`,
+            })
+          }
+          continue
+        }
+
+        monitor.attempts = (monitor.attempts ?? 0) + 1
+        if (monitor.attempts < maxAttempts) continue
+        if (monitor.alerted) {
+          const lastAlert = state.monitorAlertAt?.[monitor.id] ?? 0
+          if (Date.now() - lastAlert < 30 * 60_000) continue
+          const alertState = { ...(state.monitorAlertAt ?? {}), [monitor.id]: Date.now() }
+          await patchState({ monitorAlertAt: alertState })
+          changed.push({
+            at: result.at, level: result.level === 'warn' ? 'warning' : 'critical', kind: 'monitor', host: cfg.name,
+            message: `${monitor.label || monitor.type + ' ' + monitor.target} 仍然异常（${result.detail}）`,
+          })
+          continue
+        }
+        monitor.alerted = true
+        const alertState = { ...(state.monitorAlertAt ?? {}), [monitor.id]: Date.now() }
+        await patchState({ monitorAlertAt: alertState })
         changed.push({
           at: result.at,
-          level: result.ok ? 'info' : 'critical',
+          level: result.level === 'warn' ? 'warning' : result.level === 'unknown' ? 'warning' : 'critical',
           kind: 'monitor',
           host: cfg.name,
-          message: `${monitor.type} ${monitor.target} ${result.ok ? '恢复正常' : '检查失败'}（${result.detail}）`,
-        })
-      } else if (result.ok === false && wasOk === false) {
-        const recent = (await loadAlerts()).find(entry =>
-          entry.host === cfg.name && entry.message === `${monitor.type} ${monitor.target} 仍然失败（${result.detail}）`
-          && Date.now() - new Date(entry.at || 0).getTime() < 30 * 60_000)
-        if (recent) { monitor.last = result; continue }
-        changed.push({
-          at: result.at,
-          level: 'warning',
-          kind: 'monitor',
-          host: cfg.name,
-          message: `${monitor.type} ${monitor.target} 仍然失败（${result.detail}）`,
+          message: `${monitor.label || monitor.type + ' ' + monitor.target} 连续 ${maxAttempts} 次异常（${result.detail}）`,
         })
       }
+      await saveMonitors(all)
     }
-  }
 
-  if (ran > 0) {
-    await saveMonitors(all)
-    await patchState({ monitorLastRun: lastRun })
-    if (changed.length) await appendAlerts(changed)
-  }
-  return { ran, changed }
+    if (ran > 0 || changed.length) {
+      await saveMonitors(all)
+      await patchState({ monitorLastRun: lastRun })
+      if (changed.length) await appendAlerts(changed)
+    }
+    return { ran, changed }
   } finally {
     monitorPassRunning = false
     if (!force) await releaseLock('.monitor-pass.lock')
@@ -3575,6 +3658,7 @@ export function apply(ctx) {
         target: { type: 'string', description: 'URL, host:port, process pattern or unit name' },
         label: { type: 'string', description: 'short display name' },
         intervalMinutes: { type: 'number', description: 'check interval; defaults to 5' },
+        maxAttempts: { type: 'number', description: 'consecutive failures before alerting; defaults to 3' },
         id: { type: 'string', description: 'with action=remove or test' },
       },
       async execute(args = {}) {
@@ -3604,6 +3688,7 @@ export function apply(ctx) {
           target: String(args.target ?? '').trim(),
           label: String(args.label ?? '').trim(),
           intervalMinutes: Math.max(1, Math.min(Number(args.intervalMinutes) || 5, 1440)),
+          maxAttempts: Math.max(1, Math.min(Number(args.maxAttempts) || 3, 10)),
           createdAt: new Date().toISOString(),
           ...(['shell', 'python', 'js'].includes(args.language) ? { language: args.language } : {}),
           ...(args.script ? { script: String(args.script).slice(0, 4000) } : {}),

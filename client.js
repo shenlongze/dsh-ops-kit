@@ -82,6 +82,8 @@ window.__ModuleLoader__.load({
       monInterval: '间隔（分钟）', monAdd: '添加并检查', monCheck: '检查', monRemove: '删除', monEmpty: '还没有监控项，可以加一个心跳检查',
       monHttpHint: 'http：填 URL，如 https://example.com；port：填 host:port；process：填进程关键字；service：填 systemd 单元名',
       monLast: '最近', monNever: '未检查', monEdit: '编辑', monSave: '保存修改', monCancel: '取消',
+      monWarn: '警告', monCrit: '严重', monUnknown: '未知（数据过期或未检查）', monStale: '数据过期',
+      monAttempts: '连续失败次数后才告警', monStatus: '状态',
       monOk: '服务正常', monBad: '检查失败', monHint: '排查方向', monDiag: '一键排查', monDiaging: '排查中…',
       monResult: '这次检查结果', monClose: '关闭', monDiagTitle: '排查结果', monChecked: '检查于',
       monPreset: '一键模板', monScript: '脚本（退出码 0 = 正常）', monLanguage: '语言',
@@ -178,6 +180,8 @@ window.__ModuleLoader__.load({
       monInterval: 'Interval (min)', monAdd: 'Add and check', monCheck: 'Check', monRemove: 'Remove', monEmpty: 'No monitors yet — add a heartbeat check',
       monHttpHint: 'http: URL like https://example.com; port: host:port; process: pattern; service: systemd unit',
       monLast: 'last', monNever: 'never', monEdit: 'Edit', monSave: 'Save', monCancel: 'Cancel',
+      monWarn: 'Warning', monCrit: 'Critical', monUnknown: 'Unknown (stale or never checked)', monStale: 'stale',
+      monAttempts: 'Failures before alerting', monStatus: 'Status',
       monOk: 'Healthy', monBad: 'Check failed', monHint: 'Where to look', monDiag: 'Diagnose', monDiaging: 'Diagnosing…',
       monResult: 'Result', monClose: 'Close', monDiagTitle: 'Diagnosis', monChecked: 'checked at',
       monPreset: 'Presets', monScript: 'Script (exit 0 = healthy)', monLanguage: 'Language',
@@ -278,6 +282,8 @@ window.__ModuleLoader__.load({
 .ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
 .ops-progress{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
 .ops-progress i{display:block;height:100%;background:var(--dsw-alias-accent,#4c8dff);transition:width .2s}
+.ops-dot.warn{background:#f0b232}
+.ops-dot.unknown{background:#6b7280}
 .ops-fm{display:flex;gap:12px;align-items:flex-start}
 .ops-fm-tree{width:230px;flex:0 0 230px;border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;max-height:64vh;overflow:auto;background:var(--dsw-alias-bg,#16191d)}
 .ops-fm-tree-h{padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border,#3a3f45);font-size:12px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
@@ -2289,6 +2295,17 @@ const termKey = (event) => {
                 h('span', null)))),
           opOut ? h('pre', { className: 'ops-pre', style: { maxHeight: '200px', marginTop: '8px' } }, opOut) : null))
 
+      const monitorLevel = (monitor) => {
+        if (!monitor.last) return 'unknown'
+        const interval = Math.max(1, Number(monitor.intervalMinutes) || 5) * 60_000
+        const age = Date.now() - new Date(monitor.last.at || 0).getTime()
+        if (age > interval * 3) return 'unknown'
+        if (monitor.lastOk === true) return 'ok'
+        return monitor.last.level || 'crit'
+      }
+
+      const levelDot = (level) => `ops-dot ${level === 'ok' ? 'ok' : level === 'crit' ? 'bad' : level === 'warn' ? 'warn' : ''}`
+
       const monitorsCard = h('div', { className: 'ops-card' },
         h('div', { className: 'ops-card-h' },
           h('span', null, T.monitors, monitors.length ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, String(monitors.length)) : null),
@@ -2298,12 +2315,15 @@ const termKey = (event) => {
             ? h('p', { className: 'ops-empty' }, T.monEmpty)
             : h('div', null, ...monitors.map(monitor => h('div', { key: monitor.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.1fr auto' } },
                 h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 } },
-                  h('i', { className: 'ops-dot ' + (monitor.lastOk === true ? 'ok' : monitor.lastOk === false ? 'bad' : '') }),
+                  h('i', { className: levelDot(monitorLevel(monitor)) }),
                   h('span', { className: 'ops-name' }, monitor.label || monitor.target || monitor.type),
                   monitor.target && monitor.label ? h('span', { className: 'ops-mono ops-dim', style: { fontSize: '11.5px' } }, monitor.target) : null,
                   h('span', { className: 'ops-chip' }, (T.monTypeShort || {})[monitor.type] || monitor.type)
                     , monitor.type === 'script' ? h('span', { className: 'ops-chip' }, monitor.language || 'shell') : null),
-                h('span', { className: 'ops-dim' }, monitor.last ? `${monitor.last.detail} · ${fmt(monitor.last.at)}` : T.monNever),
+                h('span', { className: 'ops-dim' },
+                  monitor.last
+                    ? `${monitor.last.detail} · ${fmt(monitor.last.at)}${monitorLevel(monitor) === 'unknown' ? ' · ' + T.monStale : ''}`
+                    : T.monNever),
                 h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
                   h('button', { className: 'ops-btn ops-btn-sm', disabled: monBusy === 'test:' + monitor.id, onClick: () => { void testMonitor(monitor.id) } }, T.monCheck),
                   h('button', { className: 'ops-btn ops-btn-sm', onClick: () => editMonitor(monitor) }, T.monEdit),
@@ -2452,9 +2472,12 @@ const termKey = (event) => {
             h('span', { className: 'ops-modal-title' }, `${monDialog.monitor.label || monDialog.monitor.target || monDialog.monitor.type}`),
             h('button', { className: 'ops-modal-x', onClick: () => setMonDialog(null) }, '✕')),
           h('div', {
-            className: monDialog.result?.ok ? 'ops-result-ok' : 'ops-result-bad',
+            className: monDialog.result?.ok ? 'ops-result-ok' : monDialog.result?.level === 'warn' ? 'ops-warn' : 'ops-result-bad',
             style: { fontSize: '15px', marginBottom: '10px' },
-          }, monDialog.result?.ok ? `✓ ${T.monOk}` : `✕ ${T.monBad}`),
+          }, monDialog.result?.ok ? `✓ ${T.monOk}`
+            : monDialog.result?.level === 'warn' ? `△ ${T.monWarn}`
+              : monDialog.result?.level === 'unknown' ? `? ${T.monUnknown}`
+                : `✕ ${T.monCrit}`),
           h('div', { className: 'ops-modal-row' }, h('b', null, '类型'), h('span', null,
             `${(T.monTypeShort || {})[monDialog.monitor.type] || monDialog.monitor.type}${monDialog.monitor.language ? ' · ' + monDialog.monitor.language : ''}`)),
           h('div', { className: 'ops-modal-row' }, h('b', null, '目标'), h('span', { className: 'ops-mono' }, monDialog.monitor.target || (monDialog.monitor.script ? '（脚本）' : '—'))),
