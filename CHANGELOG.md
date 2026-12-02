@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-02
 
 - Feedback entry: the assistant empty state now offers "遇到问题？[复制诊断信息] 发给我
   （开发者）", which copies a ready-to-send block (plugin version, panel mode,
