@@ -113,6 +113,7 @@ window.__ModuleLoader__.load({
       logs: '日志', logGrep: '关键字过滤', logLevel: '级别', logAll: '全部', logErrors: '只看错误', logWarnings: '只看警告',
       logRange: '时间范围', logRangeAll: '全部', logRange5: '最近 5 分钟', logRange60: '最近 1 小时', logRangeDay: '今天',
       logCopy: '复制', logCopied: '已复制', logFiltered: '已按条件过滤', logEmpty: '没有匹配的日志',
+      logFrames: '行堆栈', logExpand: '展开', logCollapse: '折叠', logExpandAll: '展开全部', logCollapseAll: '折叠全部',
       logPick: '选择日志来源', logManual: '或手动输入',
       logSource: '日志来源（可下拉选：服务名 / pid:12345 / file:/var/log/x.log）', lines: '行数', load: '读取', auto: '自动刷新（5s）',
       logHint: '不知道填什么？点输入框会弹出下拉列表：systemd 服务（如 nginx.service）、java 进程（pid:12345）、或日志文件（file:/var/log/xxx.log）。选 java 进程时插件自己找日志——属于某个服务就用 journalctl，否则取它打开的最新 .log / .out 文件。',
@@ -223,6 +224,7 @@ window.__ModuleLoader__.load({
       logs: 'Logs', logGrep: 'Keyword', logLevel: 'Level', logAll: 'All', logErrors: 'Errors only', logWarnings: 'Warnings only',
       logRange: 'Range', logRangeAll: 'All', logRange5: 'Last 5 min', logRange60: 'Last hour', logRangeDay: 'Today',
       logCopy: 'Copy', logCopied: 'Copied', logFiltered: 'filtered', logEmpty: 'No matching lines',
+      logFrames: 'stack lines', logExpand: 'Show', logCollapse: 'Hide', logExpandAll: 'Expand all', logCollapseAll: 'Collapse all',
       logPick: 'Pick a source', logManual: 'or type one',
       logSource: 'Log source (pick from the list: unit / pid:12345 / file:/var/log/x.log)', lines: 'Lines', load: 'Load', auto: 'Auto refresh (5s)',
       logHint: 'Not sure what to type? Click the field for a list: a systemd unit (nginx.service), a java process (pid:12345), or a log file (file:/var/log/x.log). For a java process the plugin finds the log itself — journalctl when it belongs to a unit, otherwise the newest .log / .out file it has open.',
@@ -262,6 +264,9 @@ window.__ModuleLoader__.load({
 .ops-dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-dot.ok{background:var(--dsw-alias-success,#4ac97e)}
 .ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow-y:auto;overflow-x:hidden;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.ops-log-fold{margin:2px 0 4px 10px;border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
+.ops-log-fold:hover{color:var(--dsw-alias-accent,#4c8dff)}
+.ops-log-frames{border-left:2px solid var(--dsw-alias-border,#3a3f45);margin:2px 0 6px 12px;padding-left:10px;opacity:.8}
 .ops-log-err{color:#ff6b6b}
 .ops-log-warn{color:#e5b650}
 .ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
@@ -311,6 +316,9 @@ window.__ModuleLoader__.load({
 .ops-progress{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
 .ops-progress i{display:block;height:100%;background:var(--dsw-alias-accent,#4c8dff);transition:width .2s}
 .ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow-y:auto;overflow-x:hidden;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.ops-log-fold{margin:2px 0 4px 10px;border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
+.ops-log-fold:hover{color:var(--dsw-alias-accent,#4c8dff)}
+.ops-log-frames{border-left:2px solid var(--dsw-alias-border,#3a3f45);margin:2px 0 6px 12px;padding-left:10px;opacity:.8}
 .ops-log-err{color:#ff6b6b}
 .ops-log-warn{color:#e5b650}
 .ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
@@ -591,6 +599,8 @@ window.__ModuleLoader__.load({
       const [logLevel, setLogLevel] = React.useState('')
       const [logSince, setLogSince] = React.useState(0)
       const [logGroups, setLogGroups] = React.useState([])
+      const [logExpanded, setLogExpanded] = React.useState({})
+      const [logAllOpen, setLogAllOpen] = React.useState(false)
       const [logCount, setLogCount] = React.useState(0)
       const [logAuto, setLogAuto] = React.useState(false)
       const [sslDomain, setSslDomain] = React.useState('')
@@ -1649,10 +1659,58 @@ window.__ModuleLoader__.load({
       }, [logText, logAuto])
 
       const logLineCount = logText ? logText.split('\n').length : 0
-      const logLineView = (logText || '').split('\n').slice(0, 3000).map((line, index) => {
-        const className = /error|critical|fatal|exception|traceback/i.test(line) ? 'ops-log-err'
-          : /warn/i.test(line) ? 'ops-log-warn' : undefined
-        return h('div', { key: index, className }, line || ' ')
+
+      /** Collapse Java-style stack frames under the exception line they belong to. */
+      const logEntries = (() => {
+        const lines = (logText || '').split('\n').slice(0, 3000)
+        const entries = []
+        let current = null
+        for (const line of lines) {
+          const isFrame = /(^|[\s:])\s*at\s+[A-Za-z0-9_$./<>]+\(/.test(line)
+            || /\.\.\.\s+\d+\s+more\s*$/.test(line)
+            || /\bSuppressed:\s/.test(line)
+          if (isFrame) {
+            if (!current) {
+              current = { type: 'event', text: '', frames: [] }
+              entries.push(current)
+            }
+            current.frames.push(line)
+            continue
+          }
+          if (/Exception|Error|ERROR|Caused by:|FATAL/i.test(line)) {
+            current = { type: 'event', text: line, frames: [] }
+            entries.push(current)
+            continue
+          }
+          current = null
+          entries.push({ type: 'line', text: line })
+        }
+        return entries
+      })()
+
+      const toggleFrame = (index) => {
+        setLogExpanded(current => ({ ...current, [index]: !current[index] }))
+      }
+
+      const logLineView = logEntries.map((entry, index) => {
+        if (entry.type === 'line') {
+          const className = /error|critical|fatal|exception|traceback/i.test(entry.text) ? 'ops-log-err'
+            : /warn/i.test(entry.text) ? 'ops-log-warn' : undefined
+          return h('div', { key: index, className }, entry.text || ' ')
+        }
+        const open = logAllOpen || Boolean(logExpanded[index])
+        const headClass = /error|critical|fatal|exception/i.test(entry.text) ? 'ops-log-err'
+          : /warn/i.test(entry.text) ? 'ops-log-warn' : undefined
+        return h('div', { key: index },
+          h('div', { className: headClass }, entry.text),
+          entry.frames.length
+            ? h('div', null,
+                h('button', {
+                  className: 'ops-log-fold',
+                  onClick: () => toggleFrame(index),
+                }, `${open ? '▾' : '▸'} ${entry.frames.length} ${T.logFrames} ${open ? T.logCollapse : T.logExpand}`),
+                open ? h('div', { className: 'ops-log-frames' }, ...entry.frames.map((frame, i) => h('div', { key: i }, frame))) : null)
+            : null)
       })
 
       const copyLogs = async () => {
@@ -1672,6 +1730,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'ops-dim', style: { fontSize: '12px' } }, `${logLineCount}${logCount && logCount !== logLineCount ? ` / ${logCount}` : ''}`),
               h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
                 h('input', { type: 'checkbox', checked: logAuto, onChange: e => setLogAuto(e.target.checked) }), T.auto),
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setLogAllOpen(value => !value) }, logAllOpen ? T.logCollapseAll : T.logExpandAll),
               h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void copyLogs() } }, T.logCopy),
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'logs', onClick: () => { void loadLogs() } }, busy === 'logs' ? T.reading : T.load))),
           h('div', { className: 'ops-card-b' },
@@ -1703,23 +1762,25 @@ window.__ModuleLoader__.load({
                 placeholder: T.logGrep, onChange: e => setLogGrep(e.target.value),
                 onKeyDown: e => { if (e.key === 'Enter') void loadLogs() },
               }),
-              h('span', { className: 'ops-chip' }, T.logLevel),
-              h('select', {
-                className: 'ops-input', style: { width: '130px' }, value: logLevel,
-                onChange: e => { setLogLevel(e.target.value); setTimeout(() => { void loadLogs() }, 0) },
-              },
-                h('option', { value: '' }, T.logAll),
-                h('option', { value: 'error' }, T.logErrors),
-                h('option', { value: 'warn' }, T.logWarnings)),
-              h('span', { className: 'ops-chip' }, T.logRange),
-              h('select', {
-                className: 'ops-input', style: { width: '140px' }, value: String(logSince),
-                onChange: e => { setLogSince(Number(e.target.value)); setTimeout(() => { void loadLogs() }, 0) },
-              },
-                h('option', { value: '0' }, T.logRangeAll),
-                h('option', { value: '5' }, T.logRange5),
-                h('option', { value: '60' }, T.logRange60),
-                h('option', { value: '1440' }, T.logRangeDay))),
+              h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                h('span', { className: 'ops-chip' }, T.logLevel),
+                h('select', {
+                  className: 'ops-input', style: { width: '120px' }, value: logLevel,
+                  onChange: e => { setLogLevel(e.target.value); setTimeout(() => { void loadLogs() }, 0) },
+                },
+                  h('option', { value: '' }, T.logAll),
+                  h('option', { value: 'error' }, T.logErrors),
+                  h('option', { value: 'warn' }, T.logWarnings))),
+              h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                h('span', { className: 'ops-chip' }, T.logRange),
+                h('select', {
+                  className: 'ops-input', style: { width: '130px' }, value: String(logSince),
+                  onChange: e => { setLogSince(Number(e.target.value)); setTimeout(() => { void loadLogs() }, 0) },
+                },
+                  h('option', { value: '0' }, T.logRangeAll),
+                  h('option', { value: '5' }, T.logRange5),
+                  h('option', { value: '60' }, T.logRange60),
+                  h('option', { value: '1440' }, T.logRangeDay)))),
             h('p', { className: 'ops-sub', style: { margin: '6px 0 8px', fontSize: '12px' } }, T.logHint),
             h('div', { className: 'ops-logbox', id: 'ops-logbox' },
               logText

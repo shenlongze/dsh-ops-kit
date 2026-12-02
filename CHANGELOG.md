@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Logs: Java stack frames fold under their exception line ("▸ 3 行堆栈 展开"),
+  with expand/collapse per group and expand-all in the header; frame detection
+  works for journal-prefixed and logback lines.
 - Logs tab: source picker built from the live host (running units, log files,
   java apps), keyword filter, error/warning only, journal time range, ERROR/WARN
   highlighting, line count, copy button, and it loads on open instead of waiting
