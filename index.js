@@ -4146,8 +4146,8 @@ export function apply(ctx) {
     asTool({
       name: 'ops_monitors',
       description:
-        'List, add, remove or test service monitors on a host. Types: http (URL), port (host:port), '
-        + 'process (command pattern), service (systemd unit).',
+        'List, add, remove, test or diagnose service monitors on a host. Types: http (URL), port (host:port), '
+        + 'process (command pattern), service (systemd unit), script (shell/python/js, exit 0/1/2/3 = ok/warn/crit/unknown).',
       parameters: {
         host: { type: 'string', description: 'host name from ops_hosts' },
         action: { type: 'string', enum: ['list', 'add', 'remove', 'test', 'diagnose'], description: 'defaults to list' },
@@ -4401,8 +4401,9 @@ export function apply(ctx) {
     asTool({
       name: 'ops_cleanup',
       description:
-        'Safe disk cleanup on one host: vacuum the systemd journal, truncate rotated messages/secure logs, '
-        + 'delete compressed logs older than 7 days. Returns the disk percentage before and after.',
+        'Free disk space on one host: vacuum the systemd journal to 200 MB and delete rotated logs '
+        + '(*.gz, *.old, messages-/secure-/maillog-/cron-*) older than 7 days. Recent logs and business '
+        + 'data are untouched. Returns the disk percentage before and after.',
       parameters: {
         host: { type: 'string', description: 'host name from ops_hosts; defaults to the default host' },
         confirm: { type: 'boolean', description: 'must be true: this deletes log data' },
