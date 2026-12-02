@@ -15,6 +15,13 @@ jobs:
         with:
           node-version: 24
 
+      - name: No window globals for React
+        run: |
+          if grep -n "window\.React\|window\.ReactDOM" index.js client.js; then
+            echo "use require('react'), not window.React — the host app has no global"
+            exit 1
+          fi
+
       - name: Validate JSON manifests
         run: |
           for f in package.json locale/en.json locale/zh.json; do

@@ -406,7 +406,6 @@ window.__ModuleLoader__.load({
     }
 
     function Chart({ rows, series, title, unit = '%', max = 100, thresholds = [], showTime = true }) {
-      const React = window.React
       const [hover, setHover] = React.useState(null)
       const W = 560, H = 170
       const LEFT = 34, RIGHT = 8, TOP = 8, BOTTOM = 22

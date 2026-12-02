@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: the monitor tab crashed with `Cannot read properties of undefined
+  (reading 'useState')` — the chart reached for `window.React`, which the host
+  app does not define. It now uses the module-scoped React, and CI fails if a
+  window global for React comes back.
 - Monitor tab redesign: charts get a y axis with gridlines, time labels, warning
   and critical threshold lines, area fill and a hover tooltip; the summary keeps
   four numbers with a half-window trend plus one text line for the rest, and the
