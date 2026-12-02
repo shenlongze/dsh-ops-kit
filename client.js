@@ -48,6 +48,8 @@ window.__ModuleLoader__.load({
       cleanDetail: '会做三件事：把 systemd 日志压到最近 200MB、删除 /var/log 下 7 天前的压缩和轮转日志。不会动业务数据、数据库和配置。',
       actionRestartHint: '会短暂中断网站访问约 5 秒',
       recentAlerts: '最近提醒', alertAck: '知道了', acked: '已知悉', noAlerts: '没有新的提醒', simpleWeb: '网站', simpleData: '数据存储',
+      fbHint: '遇到问题？', fbCopy: '复制诊断信息', fbCopied: '诊断信息已复制，粘贴发给开发者即可', fdTitle: '【dsh-ops-kit 反馈】',
+      fbIssue: '在 GitHub 提 Issue', fbProblem: '问题描述（先写一句你遇到的：点什么、看到什么）',
       auditTitle: '操作记录', auditEmpty: '还没有操作记录',
       onboardSteps: [
         '① 在「设置」里填服务器 IP、SSH 用户（一般是 root）',
@@ -1224,6 +1226,20 @@ window.__ModuleLoader__.load({
       }, [detailHost, detailTab, mHost, mHours, hosts])
 
       React.useEffect(() => {
+        if (tab !== 1) return
+        void (async () => {
+          try {
+            const [alertData, infoData] = await Promise.all([
+              api('alerts?limit=5', {}, 20_000).catch(() => ({ entries: [] })),
+              api('info', {}, 15_000).catch(() => null),
+            ])
+            setAlerts(alertData.entries || [])
+            if (infoData) setInfo(infoData)
+          } catch { /* keep empty */ }
+        })()
+      }, [tab])
+
+      React.useEffect(() => {
         if (uiMode !== 'simple' || tab !== 0) return
         void (async () => {
           try {
@@ -1552,6 +1568,34 @@ window.__ModuleLoader__.load({
         setUiMode(next)
         if (next === 'simple') { setDetailHost(null); setTab(0) }
         try { await api('config', { method: 'POST', body: JSON.stringify({ uiMode: next }) }, 15_000) } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const diagnosticsText = () => {
+        const failing = hosts.map(host => {
+          const samples = overview[host.name] || []
+          const sample = samples[samples.length - 1]
+          return `${host.name}${sample ? `（磁盘 ${sample.disk ?? '—'}% · 内存 ${sample.mem ?? '—'}%）` : ''}`
+        })
+        const recent = alerts.slice(0, 3).map(alert => `- ${alert.message}（${fmt(alert.at)}）`).join('\n')
+        return [
+          T.fdTitle,
+          `${T.fbProblem}:`,
+          '',
+          `版本: v${info?.version || '?'} · 界面: ${uiMode === 'simple' ? '简单模式' : '专业模式'} · 平台: ${navigator.platform || '?'}`,
+          `时间: ${fmt(new Date().toISOString())}`,
+          `主机(${hosts.length}): ${failing.join('；') || '无'}`,
+          recent ? `最近提醒:\n${recent}` : '',
+          error ? `当前错误: ${error}` : '',
+          '（由 dsh-ops-kit 生成，不含密码、密钥和日志内容）',
+        ].filter(Boolean).join('\n')
+      }
+
+      const copyDiagnostics = async () => {
+        try {
+          await navigator.clipboard.writeText(diagnosticsText())
+          setChatNotice(T.fbCopied)
+          setTimeout(() => setChatNotice(''), 3000)
+        } catch { setError(diagnosticsText()) }
       }
 
       const ackAlert = async (alert) => {
@@ -2961,7 +3005,11 @@ const termKey = (event) => {
           askLog.length === 0
             ? h('div', { style: { margin: 'auto', textAlign: 'center' } },
                 h('p', { className: 'ops-sub', style: { margin: 0 } }, T.askPh),
-                h('p', { className: 'ops-dim', style: { marginTop: '6px', fontSize: '12px' } }, '例如：mysql 运行了吗 / 磁盘还剩多少 / 谁在占 CPU'))
+                h('p', { className: 'ops-dim', style: { marginTop: '6px', fontSize: '12px' } }, '例如：mysql 运行了吗 / 磁盘还剩多少 / 谁在占 CPU'),
+                h('p', { className: 'ops-dim', style: { marginTop: '18px', fontSize: '12px' } },
+                  T.fbHint,
+                  h('button', { className: 'ops-btn ops-btn-sm', style: { marginLeft: '6px' }, onClick: () => { void copyDiagnostics() } }, T.fbCopy),
+                  h('span', null, ' 发给我（开发者）')))
             : askLog.map(messageView)),
         h('div', { className: 'ops-composer' },
           h('input', {

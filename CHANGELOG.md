@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Feedback entry: the assistant empty state now offers "遇到问题？[复制诊断信息] 发给我
+  （开发者）", which copies a ready-to-send block (plugin version, panel mode,
+  platform, time, host list with disk/memory, recent alerts, current error) and
+  explicitly states it contains no passwords, keys or log contents.
 - Loading for slow actions is a modal now (spinner + "正在读取日志占用和可清理内容…"
   / "正在备份…" / "正在清理…") instead of rewriting one button; the busy state is
   per host, so working on one server no longer disables the buttons of the others.
