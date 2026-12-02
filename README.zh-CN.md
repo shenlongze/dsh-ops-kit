@@ -1,9 +1,27 @@
 # dsh-ops-kit
 
+[![npm 版本](https://img.shields.io/npm/v/dsh-ops-kit)](https://www.npmjs.com/package/dsh-ops-kit)
+[![npm 下载量](https://img.shields.io/npm/dm/dsh-ops-kit)](https://www.npmjs.com/package/dsh-ops-kit)
+[![插件市场](https://img.shields.io/badge/市场-awesome--dsh--plugin-4c8dff)](https://awesome-dsh-plugin.com/p/shenlongze/dsh-ops-kit/)
+[![许可证](https://img.shields.io/npm/l/dsh-ops-kit)](LICENSE)
+
 [English](README.md) | **简体中文**
 
 在 DeepSeek Harness 的对话里做服务器运维：**34 个工具 + 一个侧栏面板**，无需安装 SDK，
 插件默认不保存任何凭据。
+
+## 安装
+
+```bash
+dsh plugin --profile <你的 profile> add dsh-ops-kit
+```
+
+`<profile>` 填你正在跑的 profile（`desktop`、`web`、`tui` 等）。装好后侧栏出现
+**运维** 面板，同时该 profile 里的所有 agent 都能调用这些工具。
+
+要求：DSH `>=0.2.1-rc.4`、Node `^22.19.0 || >=24.0.0`。**被管理的服务器上不用装任何东西**——插件走 SSH。
+
+升级：`dsh plugin --profile <你的 profile> add dsh-ops-kit@latest`，或在插件市场里点更新。
 
 > **完整使用说明见 [docs/USAGE.zh-CN.md](docs/USAGE.zh-CN.md)** —— 前置条件怎么验、面板十个子页各干什么、
 > 设置项默认值、数据放在哪有多敏感、以及连不上时怎么排障。（英文版：[docs/USAGE.md](docs/USAGE.md)）

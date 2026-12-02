@@ -1,8 +1,30 @@
 # dsh-ops-kit
 
+[![npm version](https://img.shields.io/npm/v/dsh-ops-kit)](https://www.npmjs.com/package/dsh-ops-kit)
+[![npm downloads](https://img.shields.io/npm/dm/dsh-ops-kit)](https://www.npmjs.com/package/dsh-ops-kit)
+[![DSH plugin market](https://img.shields.io/badge/market-awesome--dsh--plugin-4c8dff)](https://awesome-dsh-plugin.com/p/shenlongze/dsh-ops-kit/)
+[![license](https://img.shields.io/npm/l/dsh-ops-kit)](LICENSE)
+
 **English** | [简体中文](README.zh-CN.md)
 
 Server operations from a DeepSeek Harness chat: **34 tools plus a sidebar panel**,
+no SDK, and no credentials stored by the plugin.
+
+## Install
+
+```bash
+dsh plugin --profile <profile> add dsh-ops-kit
+```
+
+`<profile>` is the profile you run (`desktop`, `web`, `tui`, …). The panel appears
+as **运维** in the sidebar; the tools are available to every agent in that profile.
+
+Requirements: DSH `>=0.2.1-rc.4`, Node `^22.19.0 || >=24.0.0`. Nothing is installed
+on the servers you manage — the plugin works over SSH.
+
+Upgrading: `dsh plugin --profile <profile> add dsh-ops-kit@latest`, or use the
+plugin market's update button.
+
 no SDK, and no credentials stored by the plugin.
 
 🔒 marks an action that needs `confirm: true` — the tool fails closed instead of

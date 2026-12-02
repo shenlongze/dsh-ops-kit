@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.7 — 2026-12-02
+
+- README badges (npm version, downloads, plugin market, license).
+- Install / upgrade sections for both languages, with the DSH and Node floors.
+
 ## 0.3.6 — 2026-12-02
 
 - Declare `engines.dsh` (`>=0.2.1-rc.4`) and `engines.node`, so the plugin
