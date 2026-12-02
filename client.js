@@ -110,7 +110,11 @@ window.__ModuleLoader__.load({
       aiNeedTerm: '先连上终端，生成的命令才会发到服务器', aiModel: '模型',
       process: '进程', byCpu: '按 CPU', byMem: '按内存', pid: 'PID', cpuUse: 'CPU', memUse: '内存', cmd: '命令',
       end: '结束', ending: '结束中…', confirmKill: '结束这个进程？',
-      logs: '日志', logSource: '日志来源（可下拉选：服务名 / pid:12345 / file:/var/log/x.log）', lines: '行数', load: '读取', auto: '自动刷新（5s）',
+      logs: '日志', logGrep: '关键字过滤', logLevel: '级别', logAll: '全部', logErrors: '只看错误', logWarnings: '只看警告',
+      logRange: '时间范围', logRangeAll: '全部', logRange5: '最近 5 分钟', logRange60: '最近 1 小时', logRangeDay: '今天',
+      logCopy: '复制', logCopied: '已复制', logFiltered: '已按条件过滤', logEmpty: '没有匹配的日志',
+      logPick: '选择日志来源', logManual: '或手动输入',
+      logSource: '日志来源（可下拉选：服务名 / pid:12345 / file:/var/log/x.log）', lines: '行数', load: '读取', auto: '自动刷新（5s）',
       logHint: '不知道填什么？点输入框会弹出下拉列表：systemd 服务（如 nginx.service）、java 进程（pid:12345）、或日志文件（file:/var/log/xxx.log）。选 java 进程时插件自己找日志——属于某个服务就用 journalctl，否则取它打开的最新 .log / .out 文件。',
       logPick: '先选一个来源（点输入框有下拉列表），再点「读取」。',
       ssl: '证书', domain: '域名', checkSsl: '检查证书', daysLeft: '剩余天数', expireAt: '到期', noExpire: '没读到证书',
@@ -216,7 +220,11 @@ window.__ModuleLoader__.load({
       aiNeedTerm: 'Connect the terminal first so the command can be sent', aiModel: 'model',
       process: 'Processes', byCpu: 'By CPU', byMem: 'By memory', pid: 'PID', cpuUse: 'CPU', memUse: 'MEM', cmd: 'Command',
       end: 'End', ending: 'Ending…', confirmKill: 'Kill this process?',
-      logs: 'Logs', logSource: 'Log source (pick from the list: unit / pid:12345 / file:/var/log/x.log)', lines: 'Lines', load: 'Load', auto: 'Auto refresh (5s)',
+      logs: 'Logs', logGrep: 'Keyword', logLevel: 'Level', logAll: 'All', logErrors: 'Errors only', logWarnings: 'Warnings only',
+      logRange: 'Range', logRangeAll: 'All', logRange5: 'Last 5 min', logRange60: 'Last hour', logRangeDay: 'Today',
+      logCopy: 'Copy', logCopied: 'Copied', logFiltered: 'filtered', logEmpty: 'No matching lines',
+      logPick: 'Pick a source', logManual: 'or type one',
+      logSource: 'Log source (pick from the list: unit / pid:12345 / file:/var/log/x.log)', lines: 'Lines', load: 'Load', auto: 'Auto refresh (5s)',
       logHint: 'Not sure what to type? Click the field for a list: a systemd unit (nginx.service), a java process (pid:12345), or a log file (file:/var/log/x.log). For a java process the plugin finds the log itself — journalctl when it belongs to a unit, otherwise the newest .log / .out file it has open.',
       logPick: 'Pick a source first (click the field for the list), then press Load.',
       ssl: 'Certificate', domain: 'Domain', checkSsl: 'Check certificate', daysLeft: 'days left', expireAt: 'expires', noExpire: 'no certificate read',
@@ -253,6 +261,9 @@ window.__ModuleLoader__.load({
 .ops-card-b{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
 .ops-dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-dot.ok{background:var(--dsw-alias-success,#4ac97e)}
+.ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow:auto;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all}
+.ops-log-err{color:#ff6b6b}
+.ops-log-warn{color:#e5b650}
 .ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .ops-dot.warn{background:var(--dsw-alias-warning,#e5b650)}
 .ops-dot.bad{background:var(--dsw-alias-danger,#ff6b6b)}
@@ -299,6 +310,9 @@ window.__ModuleLoader__.load({
 .ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
 .ops-progress{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
 .ops-progress i{display:block;height:100%;background:var(--dsw-alias-accent,#4c8dff);transition:width .2s}
+.ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow:auto;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all}
+.ops-log-err{color:#ff6b6b}
+.ops-log-warn{color:#e5b650}
 .ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .ops-dot.warn{background:#f0b232}
 .ops-dot.unknown{background:#6b7280}
@@ -573,6 +587,11 @@ window.__ModuleLoader__.load({
       const [logSource, setLogSource] = React.useState('nginx.service')
       const [logLines, setLogLines] = React.useState(200)
       const [logText, setLogText] = React.useState('')
+      const [logGrep, setLogGrep] = React.useState('')
+      const [logLevel, setLogLevel] = React.useState('')
+      const [logSince, setLogSince] = React.useState(0)
+      const [logGroups, setLogGroups] = React.useState([])
+      const [logCount, setLogCount] = React.useState(0)
       const [logAuto, setLogAuto] = React.useState(false)
       const [sslDomain, setSslDomain] = React.useState('')
       const [sslResult, setSslResult] = React.useState(null)
@@ -705,7 +724,11 @@ window.__ModuleLoader__.load({
         if (!source) { setLogText(T.logPick); return }
         setBusy('logs')
         try {
-          const data = await api(`tail?host=${encodeURIComponent(cHost || hosts[0]?.name)}&source=${encodeURIComponent(source)}&lines=${logLines}`, {}, timeoutFor('action'))
+          const params = new URLSearchParams({ host: cHost || hosts[0]?.name, source, lines: String(logLines) })
+          if (logGrep.trim()) params.set('grep', logGrep.trim())
+          if (logLevel) params.set('level', logLevel)
+          if (logSince > 0) params.set('since', String(logSince))
+          const data = await api(`tail?${params.toString()}`, {}, timeoutFor('action'))
           if (data.missing) {
             setLogText(data.error || '')
             void loadInv(cHost || hosts[0]?.name, true)
@@ -1087,6 +1110,14 @@ window.__ModuleLoader__.load({
         if (!detailHost || detailTab !== 'files') return
         if (!fsTree['/']) void loadTree('/')
         void loadFiles(fsPath)
+      }, [detailHost, detailTab, cHost])
+
+      React.useEffect(() => {
+        if (!detailHost || detailTab !== 'logs') return
+        void (async () => {
+          try { const data = await api(`log-sources?host=${encodeURIComponent(cHost || hosts[0]?.name)}`, {}, 60_000); setLogGroups(data.groups || []) } catch { setLogGroups([]) }
+        })()
+        void loadLogs()
       }, [detailHost, detailTab, cHost])
 
       React.useEffect(() => {
@@ -1611,35 +1642,72 @@ window.__ModuleLoader__.load({
               h('div', { className: sslResult.daysLeft !== null && sslResult.daysLeft < 15 ? 'ops-bad' : 'ops-sub', style: { fontSize: '12px' } },
                 sslResult.daysLeft === null ? T.noExpire : `${T.expireAt} ${sslResult.notAfter} · ${T.daysLeft} ${sslResult.daysLeft}`)) : null)))
 
-      const logChoices = (() => {
-        const apps = inv?.apps || []
-        const services = apps.filter(a => a.kind === 'service').map(a => a.name)
-        const pids = apps.filter(a => a.kind === 'java').map(a => `pid:${String(a.name).replace(/[^0-9]/g, '')}`)
-        const files = ['file:/var/log/syslog', 'file:/var/log/messages', 'file:/var/log/nginx/error.log',
-          'file:/var/log/nginx/access.log', 'file:/var/log/auth.log']
-        return [...services, ...pids, ...files]
-      })()
+      const logLineCount = logText ? logText.split('\n').length : 0
+      const logLineView = (logText || '').split('\n').slice(0, 3000).map((line, index) => {
+        const className = /error|critical|fatal|exception|traceback/i.test(line) ? 'ops-log-err'
+          : /warn/i.test(line) ? 'ops-log-warn' : undefined
+        return h('div', { key: index, className }, line || ' ')
+      })
+
+      const copyLogs = async () => {
+        try {
+          await navigator.clipboard.writeText(logText || '')
+          setNotice(T.logCopied)
+          setTimeout(() => setNotice(''), 1500)
+        } catch { /* clipboard unavailable */ }
+      }
 
       const logsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.logs),
             h('span', { className: 'ops-chips' },
+              notice ? h('span', { className: 'ops-ok', style: { fontSize: '12px' } }, notice) : null,
+              h('span', { className: 'ops-dim', style: { fontSize: '12px' } }, `${logLineCount}${logCount && logCount !== logLineCount ? ` / ${logCount}` : ''}`),
               h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
                 h('input', { type: 'checkbox', checked: logAuto, onChange: e => setLogAuto(e.target.checked) }), T.auto),
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void copyLogs() } }, T.logCopy),
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'logs', onClick: () => { void loadLogs() } }, busy === 'logs' ? T.reading : T.load))),
           h('div', { className: 'ops-card-b' },
             h('div', { className: 'ops-chips' },
+              h('select', {
+                className: 'ops-input',
+                style: { flex: '1 1 280px' },
+                value: logGroups.some(group => group.items.some(item => item.value === logSource)) ? logSource : '',
+                onChange: event => {
+                  const value = event.target.value
+                  if (!value) return
+                  setLogSource(value)
+                  setTimeout(() => { void loadLogs(value) }, 0)
+                },
+              },
+                h('option', { value: '' }, logGroups.length ? T.logPick : '…'),
+                ...logGroups.map(group => h('optgroup', { key: group.label, label: group.label },
+                  ...group.items.map(item => h('option', { key: item.value, value: item.value }, item.label)))),
               h('input', {
-                className: 'ops-input', style: { flex: '1 1 320px' }, value: logSource, list: 'ops-log-sources',
-                placeholder: T.logSource, onChange: e => setLogSource(e.target.value),
+                className: 'ops-input', style: { flex: '1 1 220px' }, value: logSource,
+                placeholder: T.logManual, onChange: e => setLogSource(e.target.value),
                 onKeyDown: e => { if (e.key === 'Enter') void loadLogs() },
               }),
-              h('datalist', { id: 'ops-log-sources' }, ...logChoices.map(o => h('option', { key: o, value: o }))),
               h('label', { className: 'ops-sub' }, T.lines,
-                h('input', { className: 'ops-input', type: 'number', min: 20, max: 1000, value: logLines, style: { width: '90px' }, onChange: e => setLogLines(Number(e.target.value)) }))),
-            h('p', { className: 'ops-sub', style: { margin: '0 0 8px', fontSize: '12px' } }, T.logHint),
-            h('pre', { className: 'ops-pre', style: { maxHeight: '55vh' } }, logText || (busy === 'logs' ? T.reading : '')))))
+                h('input', { className: 'ops-input', type: 'number', min: 20, max: 2000, value: logLines, style: { width: '90px' }, onChange: e => setLogLines(Number(e.target.value)) }))),
+            h('div', { className: 'ops-chips', style: { marginTop: '8px', flexWrap: 'wrap' } },
+              h('input', {
+                className: 'ops-input', style: { flex: '1 1 220px' }, value: logGrep,
+                placeholder: T.logGrep, onChange: e => setLogGrep(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter') void loadLogs() },
+              }),
+              h('span', { className: 'ops-chip' }, T.logLevel),
+              ...[[ '', T.logAll], ['error', T.logErrors], ['warn', T.logWarnings]].map(([value, label]) =>
+                h('button', { key: value || 'all', className: `ops-tab${logLevel === value ? ' on' : ''}`, onClick: () => { setLogLevel(value); setTimeout(() => { void loadLogs() }, 0) } }, label)),
+              h('span', { className: 'ops-chip' }, T.logRange),
+              ...[[0, T.logRangeAll], [5, T.logRange5], [60, T.logRange60], [1440, T.logRangeDay]].map(([value, label]) =>
+                h('button', { key: value, className: `ops-tab${logSince === value ? ' on' : ''}`, onClick: () => { setLogSince(value); setTimeout(() => { void loadLogs() }, 0) } }, label))),
+            h('p', { className: 'ops-sub', style: { margin: '6px 0 8px', fontSize: '12px' } }, T.logHint),
+            h('div', { className: 'ops-logbox', id: 'ops-logbox' },
+              logText
+                ? logLineView
+                : h('p', { className: 'ops-empty' }, busy === 'logs' ? T.reading : T.logEmpty))))))
 
       const sizeText = (bytes, dir) => {
         if (dir) return '—'

@@ -658,7 +658,11 @@ function createApiHandler({ connection } = {}) {
 
       if (route === 'tail' && method === 'GET') {
         const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
-        sendJson(res, 200, await tailLog(cfg, url.searchParams.get('source') ?? '', url.searchParams.get('lines') ?? 200))
+        sendJson(res, 200, await tailLog(cfg, url.searchParams.get('source') ?? '', url.searchParams.get('lines') ?? 200, {
+          sinceMinutes: url.searchParams.get('since'),
+          grep: url.searchParams.get('grep'),
+          level: url.searchParams.get('level'),
+        }))
         return
       }
 
@@ -1130,6 +1134,12 @@ function createApiHandler({ connection } = {}) {
         else monitor.acked = true
         await saveMonitors(all)
         sendJson(res, 200, { host: cfg.name, id: monitor.id, acked: monitor.acked === true, mutedUntil: monitor.mutedUntil ?? null })
+        return
+      }
+
+      if (route === 'log-sources' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await logSources(cfg))
         return
       }
 
@@ -1816,21 +1826,59 @@ async function killProcess(cfg, pid, signal = 'TERM') {
 }
 
 /** Last N lines from a journal unit or a log file. */
-async function tailLog(cfg, source, lines = 200) {
-  const n = Math.min(Math.max(Number(lines) || 200, 20), 1000)
+async function tailLog(cfg, source, lines = 200, filters = {}) {
+  const n = Math.min(Math.max(Number(lines) || 200, 20), 2000)
   const raw = String(source || '')
   if (raw.startsWith('pid:') || raw.startsWith('jar:')) return await tailProcessLog(cfg, raw, n)
+
+  const since = Math.max(0, Math.min(Number(filters.sinceMinutes) || 0, 7 * 24 * 60))
+  const grep = String(filters.grep || '').trim().slice(0, 120).replace(/[^\p{L}\p{N} ._@:/=#-]/gu, '')
+  const level = ['error', 'warn'].includes(filters.level) ? filters.level : ''
+  const filters_chain = []
+  if (grep) filters_chain.push(`grep -i -- ${JSON.stringify(grep)}`)
+  if (level === 'error') filters_chain.push(`grep -iE 'ERROR|CRITICAL|FATAL|Exception|Traceback'`)
+  if (level === 'warn') filters_chain.push(`grep -iE 'WARN|WARNING'`)
+  const pipeline = filters_chain.length ? ` | ${filters_chain.join(' | ')}` : ''
+
   let command
   if (raw.startsWith('file:')) {
     const path = raw.slice(5)
     if (!/^\/[A-Za-z0-9._\/-]+$/.test(path)) throw new Error('bad log path')
-    command = `tail -n ${n} ${JSON.stringify(path)} 2>&1`
+    command = `tail -n ${n} ${JSON.stringify(path)} 2>&1${pipeline} | tail -n ${n}`
   } else {
     const unit = raw.replace(/[^A-Za-z0-9@._:-]/g, '')
-    command = `journalctl -u ${unit} -n ${n} --no-pager 2>&1`
+    const sinceArg = since > 0 ? ` --since "-${since} min"` : ''
+    command = `journalctl -u ${unit} -n ${n}${sinceArg} --no-pager 2>&1${pipeline} | tail -n ${n}`
   }
-  const result = await ssh(cfg, command, 25_000)
-  return { host: cfg.name, source: raw, ok: result.ok, lines: String(result.stdout || '').slice(0, 60_000), error: result.ok ? '' : cleanStderr(result.stderr) }
+  const result = await ssh(cfg, command, 30_000)
+  const text = String(result.stdout || '')
+  return {
+    host: cfg.name,
+    source: raw,
+    ok: result.ok,
+    lines: text.slice(0, 120_000),
+    count: text ? text.split('\n').filter(Boolean).length : 0,
+    filtered: Boolean(grep || level),
+    error: result.ok ? '' : cleanStderr(result.stderr),
+  }
+}
+
+/** Candidate log sources: units, nginx logs, java apps, common files. */
+async function logSources(cfg) {
+  const groups = []
+  const units = await ssh(cfg, "systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk '{print $1}' | head -80; true", 25_000)
+  const unitList = String(units.stdout || '').split('\n').map(line => line.trim()).filter(Boolean)
+  if (unitList.length) groups.push({ label: '系统服务（journalctl）', items: unitList.map(unit => ({ value: unit, label: unit })) })
+
+  const files = await ssh(cfg, "ls -1 /var/log/nginx/*.log /var/log/messages /var/log/syslog /var/log/*.log 2>/dev/null | sort -u | head -40; true", 25_000)
+  const fileList = String(files.stdout || '').split('\n').map(line => line.trim()).filter(Boolean)
+  if (fileList.length) groups.push({ label: '日志文件', items: fileList.map(path => ({ value: `file:${path}`, label: path })) })
+
+  const jars = await ssh(cfg, "pgrep -af java 2>/dev/null | grep -o '[^ ]*\.jar' | sort -u | head -10; true", 20_000)
+  const jarList = String(jars.stdout || '').split('\n').map(line => line.trim()).filter(Boolean)
+  if (jarList.length) groups.push({ label: 'Java 应用（跨重启跟踪）', items: jarList.map(jar => ({ value: `jar:${jar}`, label: jar })) })
+
+  return { host: cfg.name, groups }
 }
 
 /**
@@ -4168,10 +4216,13 @@ export function apply(ctx) {
         host: { type: 'string', description: 'host name from ops_hosts' },
         source: { type: 'string', description: 'unit name, file:/absolute/path, pid:<pid>, or jar:<jar name>' },
         lines: { type: 'number', description: 'line count; defaults to 200' },
+        sinceMinutes: { type: 'number', description: 'only journal entries from the last N minutes' },
+        grep: { type: 'string', description: 'case-insensitive keyword filter' },
+        level: { type: 'string', enum: ['error', 'warn'], description: 'only error or warning lines' },
       },
       async execute(args = {}) {
         const cfg = pickHost(await loadHosts(), args.host)
-        return tailLog(cfg, String(args.source ?? ''), args.lines ?? 200)
+        return tailLog(cfg, String(args.source ?? ''), args.lines ?? 200, { sinceMinutes: args.sinceMinutes, grep: args.grep, level: args.level })
       },
     }),
 

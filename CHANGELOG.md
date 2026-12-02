@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Logs tab: source picker built from the live host (running units, log files,
+  java apps), keyword filter, error/warning only, journal time range, ERROR/WARN
+  highlighting, line count, copy button, and it loads on open instead of waiting
+  for a click. `ops_logs` gained `grep` / `level` / `sinceMinutes`.
 - Fix: the monitor tab crashed with `Cannot read properties of undefined
   (reading 'useState')` — the chart reached for `window.React`, which the host
   app does not define. It now uses the module-scoped React, and CI fails if a
