@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.9 — 2026-12-02
+
+- The terminal no longer multiplexes over `~/.ssh/config` ControlMaster: a shared
+  master closing used to kill the session ("Shared connection ... closed").
+- A dropped terminal now offers a Reconnect button instead of an empty screen.
+- Monitor rows show the target next to the name and a short type chip; the result
+  dialog lists the type.
+
 ## 0.3.8 — 2026-12-02
 
 - Monitor check now returns troubleshooting hints when it fails.

@@ -45,7 +45,8 @@ window.__ModuleLoader__.load({
       test: '测试连接', testing: '测试中…', installKey: '安装公钥', installing: '安装中…',
       connected: '已连接', disconnected: '连不上', latency: '延迟', failures: '连续失败',
       console: '命令控制台', runCmd: '执行', cmdPh: '输入命令，例如 df -h 或 systemctl status nginx',
-      terminal: '终端', openTerm: '打开终端', closeTerm: '断开', termHint: '步骤：① 点「打开终端」 ② 点一下黑框 ③ 敲命令，回车执行。支持 Tab 补全、Ctrl+C、方向键。', termNeedPwd: '这个主机没有保存密码，终端需要密码登录；请到设置里编辑主机并填入密码。',
+      terminal: '终端', openTerm: '打开终端', closeTerm: '断开', reconnect: '重新连接',
+      termClosed: '会话已断开（服务器或网络关闭了这次连接）。点「重新连接」恢复。', termHint: '步骤：① 点「打开终端」 ② 点一下黑框 ③ 敲命令，回车执行。支持 Tab 补全、Ctrl+C、方向键。', termNeedPwd: '这个主机没有保存密码，终端需要密码登录；请到设置里编辑主机并填入密码。',
       connecting: '正在连接…', clickConnect: '点这里连接', quickCmds: '常用命令', tip: '连上后黑框里会出现服务器提示符，像用 FinalShell 一样敲命令。',
       aiBar: '用一句话说你想做什么', aiPh: '例如：看看磁盘还剩多少 / 重启 nginx / 查最近 50 行错误日志',
       aiMode: 'AI 模式', aiModeHint: '输入意图后回车：命令会填进终端但不会自动执行；Esc 取消',
@@ -86,6 +87,7 @@ window.__ModuleLoader__.load({
       monPreset: '一键模板', monScript: '脚本（退出码 0 = 正常）', monLanguage: '语言',
       monScriptHint: '脚本在服务器上用对应解释器执行，退出码 0 视为正常；python 需要 python3，js 需要 node。',
       monTypes: [['http', '网站能不能打开'], ['port', '端口通不通'], ['process', '程序还在不在'], ['service', '系统服务在不在'], ['script', '自己写检查脚本']],
+      monTypeShort: { http: '网站', port: '端口', process: '进程', service: '服务', script: '脚本' },
       monTypeHint: {
         http: '填网址，例如 https://example.com 或 http://127.0.0.1:8080/health',
         port: '填 地址:端口，例如 127.0.0.1:3306（数据库）、127.0.0.1:6379（缓存）',
@@ -130,7 +132,8 @@ window.__ModuleLoader__.load({
       test: 'Test', testing: 'Testing…', installKey: 'Install key', installing: 'Installing…',
       connected: 'Connected', disconnected: 'Unreachable', latency: 'latency', failures: 'failures',
       console: 'Command console', runCmd: 'Run', cmdPh: 'Type a command, e.g. df -h',
-      terminal: 'Terminal', openTerm: 'Open terminal', closeTerm: 'Disconnect', termHint: 'Steps: 1) Open terminal 2) click the dark box 3) type a command and press Enter. Tab, Ctrl+C and arrows work.', termNeedPwd: 'This host has no stored password; the terminal needs password auth. Edit the host and add one.',
+      terminal: 'Terminal', openTerm: 'Open terminal', closeTerm: 'Disconnect', reconnect: 'Reconnect',
+      termClosed: 'The session closed (server or network dropped it). Use Reconnect.', termHint: 'Steps: 1) Open terminal 2) click the dark box 3) type a command and press Enter. Tab, Ctrl+C and arrows work.', termNeedPwd: 'This host has no stored password; the terminal needs password auth. Edit the host and add one.',
       connecting: 'Connecting…', clickConnect: 'Click to connect', quickCmds: 'Quick commands', tip: 'Once connected the prompt appears; type commands like in a normal SSH client.',
       aiBar: 'Describe what you want to do', aiPh: 'e.g. how much disk is left / restart nginx / last 50 error lines',
       aiMode: 'AI mode', aiModeHint: 'Type the intent and press Enter: the command is filled but not run; Esc cancels',
@@ -171,6 +174,7 @@ window.__ModuleLoader__.load({
       monPreset: 'Presets', monScript: 'Script (exit 0 = healthy)', monLanguage: 'Language',
       monScriptHint: 'Runs on the host with the chosen interpreter; exit code 0 means healthy. python needs python3, js needs node.',
       monTypes: [['http', 'Website reachable'], ['port', 'Port open'], ['process', 'Process alive'], ['service', 'System service active'], ['script', 'Custom script']],
+      monTypeShort: { http: 'HTTP', port: 'Port', process: 'Process', service: 'Service', script: 'Script' },
       monTypeHint: {
         http: 'URL, e.g. https://example.com',
         port: 'host:port, e.g. 127.0.0.1:3306',
@@ -1589,9 +1593,12 @@ window.__ModuleLoader__.load({
           term?.id
             ? h('span', { className: term.closed ? 'ops-chip' : 'ops-chip ops-ok' }, term.closed ? '已断开' : '已连接')
             : (busy === 'term' ? h('span', { className: 'ops-chip' }, T.connecting) : null),
-          term?.id
-            ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void closeTerm() } }, T.closeTerm)
-            : h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'term', onClick: () => { void openTerm() } }, busy === 'term' ? T.connecting : T.openTerm)),
+          term?.id && term.closed
+            ? h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'term', onClick: () => { setTerm(null); setTimeout(() => { void openTerm() }, 50) } }, busy === 'term' ? T.connecting : T.reconnect)
+            : term?.id
+              ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void closeTerm() } }, T.closeTerm)
+              : h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: busy === 'term', onClick: () => { void openTerm() } }, busy === 'term' ? T.connecting : T.openTerm)),
+        term?.id && term.closed ? h('p', { className: 'ops-sub', style: { margin: 0 } }, T.termClosed) : null,
         h('p', { className: 'ops-sub', style: { margin: 0 } }, T.termHint),
         aiMode
           ? h('div', { className: 'ops-card', style: { borderColor: 'var(--dsw-alias-accent,#4c8dff)' } },
@@ -1968,12 +1975,12 @@ window.__ModuleLoader__.load({
           monitors.length === 0
             ? h('p', { className: 'ops-empty' }, T.monEmpty)
             : h('div', null, ...monitors.map(monitor => h('div', { key: monitor.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.1fr auto' } },
-                h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+                h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 } },
                   h('i', { className: 'ops-dot ' + (monitor.lastOk === true ? 'ok' : monitor.lastOk === false ? 'bad' : '') }),
-                  h('span', { className: 'ops-name' }, monitor.label || `${monitor.type} ${monitor.target || ''}`),
-                  h('span', { className: 'ops-chip' }, monitor.type === 'script'
-                    ? `${(T.monTypes || []).find(([value]) => value === 'script')?.[1] || 'script'} · ${monitor.language || 'shell'}`
-                    : ((T.monTypes || []).find(([value]) => value === monitor.type)?.[1] || monitor.type))),
+                  h('span', { className: 'ops-name' }, monitor.label || monitor.target || monitor.type),
+                  monitor.target && monitor.label ? h('span', { className: 'ops-mono ops-dim', style: { fontSize: '11.5px' } }, monitor.target) : null,
+                  h('span', { className: 'ops-chip' }, (T.monTypeShort || {})[monitor.type] || monitor.type)
+                    , monitor.type === 'script' ? h('span', { className: 'ops-chip' }, monitor.language || 'shell') : null),
                 h('span', { className: 'ops-dim' }, monitor.last ? `${monitor.last.detail} · ${fmt(monitor.last.at)}` : T.monNever),
                 h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
                   h('button', { className: 'ops-btn ops-btn-sm', disabled: monBusy === 'test:' + monitor.id, onClick: () => { void testMonitor(monitor.id) } }, T.monCheck),
@@ -2120,13 +2127,15 @@ window.__ModuleLoader__.load({
       },
         h('div', { className: 'ops-modal', onClick: event => event.stopPropagation() },
           h('div', { className: 'ops-modal-h' },
-            h('span', { className: 'ops-modal-title' }, monDialog.monitor.label || `${monDialog.monitor.type} ${monDialog.monitor.target || ''}`),
+            h('span', { className: 'ops-modal-title' }, `${monDialog.monitor.label || monDialog.monitor.target || monDialog.monitor.type}`),
             h('button', { className: 'ops-modal-x', onClick: () => setMonDialog(null) }, '✕')),
           h('div', {
             className: monDialog.result?.ok ? 'ops-result-ok' : 'ops-result-bad',
             style: { fontSize: '15px', marginBottom: '10px' },
           }, monDialog.result?.ok ? `✓ ${T.monOk}` : `✕ ${T.monBad}`),
-          h('div', { className: 'ops-modal-row' }, h('b', null, '目标'), h('span', { className: 'ops-mono' }, monDialog.monitor.target || '—')),
+          h('div', { className: 'ops-modal-row' }, h('b', null, '类型'), h('span', null,
+            `${(T.monTypeShort || {})[monDialog.monitor.type] || monDialog.monitor.type}${monDialog.monitor.language ? ' · ' + monDialog.monitor.language : ''}`)),
+          h('div', { className: 'ops-modal-row' }, h('b', null, '目标'), h('span', { className: 'ops-mono' }, monDialog.monitor.target || (monDialog.monitor.script ? '（脚本）' : '—'))),
           h('div', { className: 'ops-modal-row' }, h('b', null, '详情'), h('span', null, monDialog.result?.detail || '—')),
           h('div', { className: 'ops-modal-row' }, h('b', null, T.monResult), h('span', null,
             `${monDialog.result?.ms ?? '—'}ms · ${T.monChecked} ${monDialog.result?.at ? fmt(monDialog.result.at) : '—'}`)),

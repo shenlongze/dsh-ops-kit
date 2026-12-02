@@ -1960,6 +1960,12 @@ async function openTerminal(cfg, cols = 120, rows = 30) {
     '-o', 'StrictHostKeyChecking=accept-new',
     '-o', 'ServerAliveInterval=15',
     '-o', 'ServerAliveCountMax=3',
+    // A terminal must own its connection: sharing the ControlMaster socket with
+    // the panel's short commands means the session dies when that master closes
+    // ("Shared connection to ... closed").
+    '-o', 'ControlMaster=no',
+    '-o', 'ControlPath=none',
+    '-o', 'TCPKeepAlive=yes',
   ]
   if (cfg.port) args.push('-p', String(cfg.port))
   if (cfg.key) args.push('-i', cfg.key)
