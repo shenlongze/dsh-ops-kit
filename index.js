@@ -827,6 +827,10 @@ function createApiHandler({ connection } = {}) {
           })
           return
         }
+        if (body.action === 'bulk') {
+          sendJson(res, 200, await addMonitorsBulk(cfg, body.items || []))
+          return
+        }
         if (body.action === 'diagnose' && body.id) {
           const monitor = list.find(item => item.id === body.id)
           if (!monitor) { sendJson(res, 404, { error: 'monitor not found' }); return }
@@ -1035,6 +1039,38 @@ function createApiHandler({ connection } = {}) {
       if (route === 'download-chunk' && method === 'GET') {
         const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
         sendJson(res, 200, await downloadChunk(cfg, url.searchParams.get('path') ?? '', url.searchParams.get('offset'), url.searchParams.get('length')))
+        return
+      }
+
+      if (route === 'templates' && method === 'GET') {
+        const all = await loadTemplates()
+        sendJson(res, 200, { templates: all.templates })
+        return
+      }
+
+      if (route === 'templates' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const all = await loadTemplates()
+        if (body.action === 'remove') {
+          all.templates = all.templates.filter(item => item.id !== body.id)
+          await saveTemplates(all)
+          sendJson(res, 200, { templates: all.templates })
+          return
+        }
+        if (body.action === 'apply') {
+          const template = all.templates.find(item => item.id === body.id)
+          if (!template) { sendJson(res, 404, { error: 'template not found' }); return }
+          const hostsList = (await loadHosts()).hosts
+          const hosts = Array.isArray(body.hosts) && body.hosts.length ? body.hosts : hostsList.map(cfg => cfg.name)
+          sendJson(res, 200, await applyTemplate(template, hosts))
+          return
+        }
+        const items = (body.items || []).map(sanitizeMonitorItem).filter(Boolean)
+        if (items.length === 0) { sendJson(res, 400, { error: 'template has no monitors' }); return }
+        const template = { id: body.id || `t${Date.now().toString(36)}`, name: String(body.name || '模板').slice(0, 40), items, createdAt: new Date().toISOString() }
+        all.templates = body.id ? all.templates.map(item => item.id === body.id ? { ...item, ...template } : item) : [...all.templates, template]
+        await saveTemplates(all)
+        sendJson(res, 200, { templates: all.templates, template })
         return
       }
 
@@ -2314,6 +2350,87 @@ async function downloadChunk(cfg, path, offset, length) {
   const result = await ssh(cfg, `dd if=${JSON.stringify(target)} bs=1 skip=${start} count=${count} 2>/dev/null | base64 -w0`, 180_000)
   if (!result.ok) throw new Error(cleanStderr(result.stderr) || 'cannot read file')
   return { host: cfg.name, path: target, size, offset: start, base64: String(result.stdout || '').replace(/\s+/g, '') }
+}
+
+
+/* ---------- monitor templates and bulk onboarding ---------- */
+
+function templatesFile() { return join(kitDir(), 'templates.json') }
+
+async function loadTemplates() {
+  const data = await loadJsonFile('templates.json', { templates: [] })
+  return Array.isArray(data.templates) ? data : { templates: [] }
+}
+
+async function saveTemplates(all) {
+  await saveJsonFile('templates.json', all)
+}
+
+/** Normalise one monitor-ish item, dropping anything unusable. */
+function sanitizeMonitorItem(item) {
+  if (!item) return null
+  const type = ['http', 'port', 'process', 'service', 'script'].includes(item.type) ? item.type : null
+  if (!type) return null
+  const target = String(item.target ?? '').trim().slice(0, 200)
+  const script = item.script ? String(item.script).slice(0, 4000) : ''
+  if (type === 'script' ? !script : !target) return null
+  return {
+    type,
+    target,
+    label: String(item.label ?? '').trim().slice(0, 40),
+    intervalMinutes: Math.max(1, Math.min(Number(item.intervalMinutes) || 5, 1440)),
+    maxAttempts: Math.max(1, Math.min(Number(item.maxAttempts) || 3, 10)),
+    ...(script ? { script, language: ['shell', 'python', 'js'].includes(item.language) ? item.language : 'shell' } : {}),
+  }
+}
+
+/**
+ * Add several monitors at once, skipping ones that already watch the same
+ * type+target, then run each new monitor once so the panel has a result.
+ */
+async function addMonitorsBulk(cfg, items) {
+  const all = await loadMonitors()
+  const list = all[cfg.name] || []
+  const seen = new Set(list.map(item => `${item.type}|${item.target}`))
+  const created = []
+  const skipped = []
+
+  for (const raw of items || []) {
+    const item = sanitizeMonitorItem(raw)
+    if (!item) continue
+    const key = `${item.type}|${item.target}`
+    if (seen.has(key)) { skipped.push(item); continue }
+    seen.add(key)
+    const monitor = { id: `m${Date.now().toString(36)}${created.length}`, createdAt: new Date().toISOString(), ...item }
+    try {
+      const result = await runMonitor(cfg, monitor)
+      monitor.last = result
+      monitor.lastOk = result.ok
+      monitor.attempts = 0
+    } catch (error) {
+      monitor.last = { at: new Date().toISOString(), ok: false, level: 'unknown', ms: 0, detail: String(error?.message || error) }
+      monitor.lastOk = false
+    }
+    created.push(monitor)
+  }
+
+  all[cfg.name] = [...list, ...created]
+  await saveMonitors(all)
+  return { host: cfg.name, created, skipped, monitors: all[cfg.name] }
+}
+
+/** Apply one template to one or more hosts. */
+async function applyTemplate(template, hosts) {
+  const results = []
+  const configs = (await loadHosts()).hosts.filter(cfg => hosts.includes(cfg.name))
+  for (const cfg of configs) {
+    try {
+      results.push(await addMonitorsBulk(cfg, template.items))
+    } catch (error) {
+      results.push({ host: cfg.name, created: [], skipped: [], error: String(error?.message || error) })
+    }
+  }
+  return { template: template.name, results }
 }
 
 export const __monitors = { runMonitor, runMonitorPass }
@@ -3641,6 +3758,41 @@ export function apply(ctx) {
         const job = list.find(item => item.id === args.id)
         if (!job) throw new Error('deploy job not found')
         return runDeploy(cfg, job)
+      },
+    }),
+
+    asTool({
+      name: 'ops_templates',
+      description: 'Save, list, remove or apply monitor templates. A template is a named set of monitors that can be applied to one or many hosts at once.',
+      parameters: {
+        action: { type: 'string', enum: ['list', 'save', 'remove', 'apply'], description: 'defaults to list' },
+        id: { type: 'string', description: 'template id for remove/apply' },
+        name: { type: 'string', description: 'template name for save' },
+        items: { type: 'array', items: { type: 'object' }, description: 'monitors for save: {type,target,label,intervalMinutes,maxAttempts,script,language}' },
+        hosts: { type: 'array', items: { type: 'string' }, description: 'hosts for apply; omit for all hosts' },
+      },
+      async execute(args = {}) {
+        const all = await loadTemplates()
+        const action = args.action ?? 'list'
+        if (action === 'list') return { templates: all.templates }
+        if (action === 'remove') {
+          all.templates = all.templates.filter(item => item.id !== args.id)
+          await saveTemplates(all)
+          return { templates: all.templates }
+        }
+        if (action === 'apply') {
+          const template = all.templates.find(item => item.id === args.id)
+          if (!template) throw new Error('template not found')
+          const hostsList = (await loadHosts()).hosts
+          const hosts = Array.isArray(args.hosts) && args.hosts.length ? args.hosts : hostsList.map(cfg => cfg.name)
+          return applyTemplate(template, hosts)
+        }
+        const items = (args.items || []).map(sanitizeMonitorItem).filter(Boolean)
+        if (items.length === 0) throw new Error('template has no monitors')
+        const template = { id: args.id || `t${Date.now().toString(36)}`, name: String(args.name || '模板').slice(0, 40), items, createdAt: new Date().toISOString() }
+        all.templates = args.id ? all.templates.map(item => item.id === args.id ? { ...item, ...template } : item) : [...all.templates, template]
+        await saveTemplates(all)
+        return { templates: all.templates, template }
       },
     }),
 

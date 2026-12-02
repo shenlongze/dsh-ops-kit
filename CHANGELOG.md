@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Discovery suggests monitors from the inventory (services, listening ports,
+  nginx server_name) and adds them in one click, skipping duplicates.
+- Monitor templates: save the current host's monitors as a named template, then
+  apply it to one host or every host (duplicates skipped). `ops_templates` tool.
 - Monitors follow the Nagios plugin contract: exit 0/1/2/3 maps to OK / WARNING /
   CRITICAL / UNKNOWN, and `message | key=value;warn;crit` performance data is
   parsed and stored with the result.

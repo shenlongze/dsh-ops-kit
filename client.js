@@ -83,6 +83,10 @@ window.__ModuleLoader__.load({
       monHttpHint: 'http：填 URL，如 https://example.com；port：填 host:port；process：填进程关键字；service：填 systemd 单元名',
       monLast: '最近', monNever: '未检查', monEdit: '编辑', monSave: '保存修改', monCancel: '取消',
       monWarn: '警告', monCrit: '严重', monUnknown: '未知（数据过期或未检查）', monStale: '数据过期',
+      suggest: '自动发现 → 建议监控', suggestAll: '全部加入', suggestAdd: '加入监控', suggestNone: '没有新的建议（都已经在监控里）',
+      templates: '监控模板', templateApplyHere: '应用到本机', templateApplyAll: '应用到全部主机', templateSave: '保存当前为模板',
+      templateName: '模板名称', templateDelete: '删除模板', templateNone: '还没有模板', templateApplied: '已应用',
+      templateCreated: '已创建', templateSkipped: '已存在，跳过',
       monAttempts: '连续失败次数后才告警', monStatus: '状态',
       monOk: '服务正常', monBad: '检查失败', monHint: '排查方向', monDiag: '一键排查', monDiaging: '排查中…',
       monResult: '这次检查结果', monClose: '关闭', monDiagTitle: '排查结果', monChecked: '检查于',
@@ -181,6 +185,10 @@ window.__ModuleLoader__.load({
       monHttpHint: 'http: URL like https://example.com; port: host:port; process: pattern; service: systemd unit',
       monLast: 'last', monNever: 'never', monEdit: 'Edit', monSave: 'Save', monCancel: 'Cancel',
       monWarn: 'Warning', monCrit: 'Critical', monUnknown: 'Unknown (stale or never checked)', monStale: 'stale',
+      suggest: 'Discovered → suggested monitors', suggestAll: 'Add all', suggestAdd: 'Add', suggestNone: 'Nothing new to add',
+      templates: 'Templates', templateApplyHere: 'Apply here', templateApplyAll: 'Apply to all hosts', templateSave: 'Save as template',
+      templateName: 'Template name', templateDelete: 'Delete template', templateNone: 'No templates yet', templateApplied: 'applied',
+      templateCreated: 'created', templateSkipped: 'already watched',
       monAttempts: 'Failures before alerting', monStatus: 'Status',
       monOk: 'Healthy', monBad: 'Check failed', monHint: 'Where to look', monDiag: 'Diagnose', monDiaging: 'Diagnosing…',
       monResult: 'Result', monClose: 'Close', monDiagTitle: 'Diagnosis', monChecked: 'checked at',
@@ -489,6 +497,8 @@ window.__ModuleLoader__.load({
       const [monForm, setMonForm] = React.useState({ type: 'http', target: '', label: '', intervalMinutes: 5, language: 'shell', script: '' })
       const [monEditId, setMonEditId] = React.useState('')
       const [monDialog, setMonDialog] = React.useState(null)
+      const [templates, setTemplates] = React.useState([])
+      const [templateId, setTemplateId] = React.useState('')
       const [monBusy, setMonBusy] = React.useState('')
       const [health, setHealth] = React.useState(null)
       const [certs, setCerts] = React.useState([])
@@ -1327,9 +1337,60 @@ window.__ModuleLoader__.load({
                     h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void restoreVersion(backup) } }, T.fileRestore))))),
             histDiff ? h('pre', { className: 'ops-pre', style: { maxHeight: '240px', marginTop: '8px' } }, histDiff.diff) : null)))
 
+      const monitorSuggestions = (() => {
+        if (!inv) return []
+        const existing = new Set((monitors || []).map(item => `${item.type}|${item.target}`))
+        const items = []
+        for (const row of inv.services || []) {
+          const unit = String(row).trim().split(/\s+/)[0]
+          if (!unit) continue
+          items.push({ type: 'service', target: unit, label: serviceLabel(row) || unit })
+        }
+        for (const port of inv.portsParsed || []) {
+          if (!port?.port) continue
+          items.push({ type: 'port', target: `127.0.0.1:${port.port}`, label: `${port.process || '端口'} :${port.port}` })
+        }
+        for (const line of inv.nginx || []) {
+          const match = String(line).match(/server_name\s+([^;]+);/)
+          if (!match) continue
+          for (const domain of match[1].split(/\s+/).filter(value => value && value !== '_' && !value.includes('localhost'))) {
+            items.push({ type: 'http', target: `https://${domain}`, label: domain })
+          }
+        }
+        const seen = new Set()
+        return items.filter(item => {
+          const key = `${item.type}|${item.target}`
+          if (existing.has(key) || seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+      })()
+
       const appsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost)),
           h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadInv(cHost || hosts[0]?.name, true) } }, busy === 'scan' ? T.rescanning : T.rescan)),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' },
+            h('span', null, T.suggest, h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, String(monitorSuggestions.length))),
+            h('button', {
+              className: 'ops-btn ops-btn-primary ops-btn-sm',
+              disabled: monitorSuggestions.length === 0 || monBusy === 'suggest',
+              onClick: () => { void addSuggestions(monitorSuggestions) },
+            }, monBusy === 'suggest' ? T.reading : T.suggestAll)),
+          h('div', { className: 'ops-card-b' },
+            monitorSuggestions.length === 0
+              ? h('p', { className: 'ops-empty' }, T.suggestNone)
+              : h('div', null, ...monitorSuggestions.slice(0, 12).map(item => h('div', {
+                  key: `${item.type}|${item.target}`,
+                  className: 'ops-row',
+                  style: { gridTemplateColumns: '1fr 1.4fr auto' },
+                },
+                  h('span', null,
+                    h('span', { className: 'ops-chip' }, (T.monTypeShort || {})[item.type] || item.type), ' ',
+                    h('span', { className: 'ops-mono', style: { fontSize: '12px' } }, item.target)),
+                  h('span', { className: 'ops-dim' }, item.label || ''),
+                  h('span', { style: { display: 'flex', justifyContent: 'flex-end' } },
+                    h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void addSuggestions([item]) } }, T.suggestAdd))))))),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.tabs[3]), h('span', { className: 'ops-chip' }, String((inv?.apps || []).length))),
           (inv?.apps || []).length === 0 ? h('p', { className: 'ops-empty' }, T.empty)
@@ -1678,6 +1739,57 @@ const termKey = (event) => {
         } catch (e) { setError(String(e.message || e)) }
       }
 
+      const loadTemplatesUi = async () => {
+        try { const data = await api('templates', {}, 20_000); setTemplates(data.templates || []) } catch { setTemplates([]) }
+      }
+
+      const addSuggestions = async (items) => {
+        if (!items.length) return
+        setMonBusy('suggest')
+        try {
+          const data = await api('monitors', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'bulk', items }) }, 120_000)
+          setMonitors(data.monitors || [])
+          const skipped = (data.skipped || []).length
+          setNotice(`新增 ${(data.created || []).length} 项${skipped ? `，${skipped} 项已存在` : ''}`)
+          setTimeout(() => setNotice(''), 4000)
+        } catch (e) { setError(String(e.message || e)) } finally { setMonBusy('') }
+      }
+
+      const saveAsTemplate = async () => {
+        if (monitors.length === 0) return
+        const name = window.prompt(T.templateName, `${dhost()} 监控`)
+        if (!name) return
+        setMonBusy('template')
+        try {
+          const items = monitors.map(item => ({ type: item.type, target: item.target, label: item.label, intervalMinutes: item.intervalMinutes, maxAttempts: item.maxAttempts, script: item.script, language: item.language }))
+          const data = await api('templates', { method: 'POST', body: JSON.stringify({ action: 'save', name, items }) }, 30_000)
+          setTemplates(data.templates || [])
+        } catch (e) { setError(String(e.message || e)) } finally { setMonBusy('') }
+      }
+
+      const applyTemplateUi = async (all) => {
+        if (!templateId) return
+        setMonBusy('template')
+        try {
+          const hosts = all ? hosts.map(item => item.name) : [dhost()]
+          const data = await api('templates', { method: 'POST', body: JSON.stringify({ action: 'apply', id: templateId, hosts }) }, 300_000)
+          const created = (data.results || []).reduce((sum, row) => sum + (row.created || []).length, 0)
+          setNotice(`${T.templateApplied}：新增 ${created} 项`)
+          setTimeout(() => setNotice(''), 4000)
+          await loadMonitors(dhost())
+        } catch (e) { setError(String(e.message || e)) } finally { setMonBusy('') }
+      }
+
+      const removeTemplateUi = async () => {
+        if (!templateId) return
+        if (!window.confirm(T.templateDelete + '?')) return
+        try {
+          const data = await api('templates', { method: 'POST', body: JSON.stringify({ action: 'remove', id: templateId }) }, 20_000)
+          setTemplates(data.templates || [])
+          setTemplateId('')
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
       const loadMonitors = async (host) => {
         if (!host) return
         try {
@@ -1905,6 +2017,7 @@ const termKey = (event) => {
         setFsOpen({ '/': true })
         setFsSel(null)
         void loadMonitors(name)
+        void loadTemplatesUi()
         void loadHealth(name)
         void loadCerts(name)
       }
@@ -2360,6 +2473,16 @@ const termKey = (event) => {
             h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: monBusy === 'add', onClick: () => { void saveMonitor() } },
               monBusy === 'add' ? T.reading : (monEditId ? T.monSave : T.monAdd)),
             monEditId ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { setMonEditId(''); setMonForm({ type: 'http', target: '', label: '', intervalMinutes: 5, language: 'shell', script: '' }) } }, T.monCancel) : null),
+
+          h('div', { className: 'ops-chips', style: { marginTop: '8px', flexWrap: 'wrap' } },
+            h('span', { className: 'ops-chip' }, T.templates),
+            h('select', { className: 'ops-input', style: { width: '180px' }, value: templateId, onChange: event => setTemplateId(event.target.value) },
+              h('option', { value: '' }, T.templateNone),
+              ...templates.map(template => h('option', { key: template.id, value: template.id }, `${template.name} (${template.items.length})`))),
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: !templateId || monBusy === 'template', onClick: () => { void applyTemplateUi(false) } }, T.templateApplyHere),
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: !templateId || monBusy === 'template', onClick: () => { void applyTemplateUi(true) } }, T.templateApplyAll),
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: !templateId, onClick: () => { void removeTemplateUi() } }, T.templateDelete),
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: monitors.length === 0 || monBusy === 'template', onClick: () => { void saveAsTemplate() } }, T.templateSave)),
 
           monForm.type === 'script'
             ? h('div', { style: { marginTop: '8px' } },
