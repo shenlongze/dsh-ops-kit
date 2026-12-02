@@ -104,6 +104,9 @@ window.__ModuleLoader__.load({
       logHint: '不知道填什么？点输入框会弹出下拉列表：systemd 服务（如 nginx.service）、java 进程（pid:12345）、或日志文件（file:/var/log/xxx.log）。选 java 进程时插件自己找日志——属于某个服务就用 journalctl，否则取它打开的最新 .log / .out 文件。',
       logPick: '先选一个来源（点输入框有下拉列表），再点「读取」。',
       ssl: '证书', domain: '域名', checkSsl: '检查证书', daysLeft: '剩余天数', expireAt: '到期', noExpire: '没读到证书',
+      fsRefresh: '刷新', fsDownload: '下载', fsNewFolder: '新建文件夹', fsRename: '重命名', fsDelete: '删除',
+      fsName: '文件名', fsSize: '大小', fsType: '类型', fsMtime: '修改时间', fsPerm: '权限', fsOwner: '用户/用户组',
+      fsEmpty: '这个目录是空的', fsRenamePrompt: '新名称', fsTree: '目录树',
       files: '文件', upload: '上传', newFolder: '新建文件夹', size: '大小', modified: '修改时间', open: '进入', download: '下载', del: '删除', folderName: '文件夹名', confirmDel: '删除这个路径？',
       ask: '问一下', diagnose: '智能诊断', diagnosing: '诊断中…', askPh: '例如：网站为什么打不开？',
       askPreset: ['网站为什么打不开？', '磁盘为什么满了？', '最近是不是有点慢？'], findings: '看到的情况', next: '建议动作', timeoutSec: '默认超时（秒）', scanSec: '扫描超时（秒）', actionSec: '操作超时（秒）'
@@ -191,6 +194,9 @@ window.__ModuleLoader__.load({
       logHint: 'Not sure what to type? Click the field for a list: a systemd unit (nginx.service), a java process (pid:12345), or a log file (file:/var/log/x.log). For a java process the plugin finds the log itself — journalctl when it belongs to a unit, otherwise the newest .log / .out file it has open.',
       logPick: 'Pick a source first (click the field for the list), then press Load.',
       ssl: 'Certificate', domain: 'Domain', checkSsl: 'Check certificate', daysLeft: 'days left', expireAt: 'expires', noExpire: 'no certificate read',
+      fsRefresh: 'Refresh', fsDownload: 'Download', fsNewFolder: 'New folder', fsRename: 'Rename', fsDelete: 'Delete',
+      fsName: 'Name', fsSize: 'Size', fsType: 'Type', fsMtime: 'Modified', fsPerm: 'Mode', fsOwner: 'Owner',
+      fsEmpty: 'This directory is empty', fsRenamePrompt: 'New name', fsTree: 'Tree',
       files: 'Files', upload: 'Upload', newFolder: 'New folder', size: 'Size', modified: 'Modified', open: 'Open', download: 'Download', del: 'Delete', folderName: 'Folder name', confirmDel: 'Delete this path?',
       ask: 'Ask', diagnose: 'Diagnose', diagnosing: 'Diagnosing…', askPh: 'e.g. why is the site down?',
       askPreset: ['Why is the site down?', 'Why is the disk full?', 'Is it slow lately?'], findings: 'What I see', next: 'Suggested actions', timeoutSec: 'Default timeout (s)', scanSec: 'Scan timeout (s)', actionSec: 'Action timeout (s)'
@@ -258,6 +264,22 @@ window.__ModuleLoader__.load({
 .ops-meta{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-copy{border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
 .ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
+.ops-fm{display:flex;gap:12px;align-items:flex-start}
+.ops-fm-tree{width:230px;flex:0 0 230px;border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;max-height:64vh;overflow:auto;background:var(--dsw-alias-bg,#16191d)}
+.ops-fm-tree-h{padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border,#3a3f45);font-size:12px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
+.ops-fm-tree-body{padding:6px 0}
+.ops-fm-node{display:flex;align-items:center;gap:4px;padding:3px 8px;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.ops-fm-node:hover{background:rgba(255,255,255,.05)}
+.ops-fm-node.on{background:rgba(76,141,255,.14);color:var(--dsw-alias-accent,#4c8dff)}
+.ops-fm-caret{width:12px;display:inline-block;text-align:center;color:var(--dsw-alias-text-secondary,#9aa0a6)}
+.ops-fm-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
+.ops-fm-tablewrap{max-height:62vh;overflow:auto;border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px}
+.ops-fm-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.ops-fm-table th{position:sticky;top:0;background:var(--dsw-alias-surface,#1d2126);text-align:left;padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border,#3a3f45);font-weight:500;color:var(--dsw-alias-text-secondary,#9aa0a6);white-space:nowrap}
+.ops-fm-table td{padding:6px 10px;border-bottom:1px solid rgba(255,255,255,.05);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+.ops-fm-table tbody tr{cursor:default}
+.ops-fm-table tbody tr:hover{background:rgba(255,255,255,.04)}
+.ops-fm-table tbody tr.on{background:rgba(76,141,255,.14)}
 .ops-modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:60;padding:20px}
 .ops-modal{width:min(720px,100%);max-height:82vh;overflow:auto;background:var(--dsw-alias-bg,#16191d);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:12px;padding:18px 20px}
 .ops-modal-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
@@ -466,6 +488,9 @@ window.__ModuleLoader__.load({
       const [chBusy, setChBusy] = React.useState('')
       const [fsPath, setFsPath] = React.useState('/')
       const [fsEntries, setFsEntries] = React.useState(null)
+      const [fsTree, setFsTree] = React.useState({})
+      const [fsOpen, setFsOpen] = React.useState({})
+      const [fsSel, setFsSel] = React.useState(null)
       const [fsBusy, setFsBusy] = React.useState('')
       const [adding, setAdding] = React.useState(false)
 
@@ -609,6 +634,45 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
       }
 
+      const loadTree = async (path) => {
+        try {
+          const data = await api(`files?host=${encodeURIComponent(cHost || hosts[0]?.name)}&dirs=1&path=${encodeURIComponent(path)}`, {}, timeoutFor('action'))
+          setFsTree(current => ({ ...current, [path]: data.entries || [] }))
+        } catch { /* keep the tree as is */ }
+      }
+
+      const toggleDir = (path) => {
+        setFsOpen(current => ({ ...current, [path]: !current[path] }))
+        if (!fsTree[path]) void loadTree(path)
+      }
+
+      const goPath = (path) => {
+        const parts = path.split('/').filter(Boolean)
+        const chain = ['/']
+        let acc = ''
+        for (const part of parts) { acc += '/' + part; chain.push(acc) }
+        setFsOpen(current => {
+          const next = { ...current }
+          for (const item of chain) next[item] = true
+          return next
+        })
+        for (const item of chain) if (!fsTree[item]) void loadTree(item)
+        void loadFiles(path)
+      }
+
+      const fsRename = async () => {
+        if (!fsSel) return
+        const name = window.prompt(T.fsRenamePrompt, fsSel.name)
+        if (!name || name === fsSel.name) return
+        const parent = fsPath === '/' ? '' : fsPath
+        try {
+          await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'rename', path: fsSel.path, toPath: parent + '/' + name }) }, timeoutFor('action'))
+          setFsSel(null)
+          await loadFiles(fsPath)
+          if (fsTree[fsPath]) await loadTree(fsPath)
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
       const fsMkdir = async () => {
         const name = window.prompt(T.folderName)
         if (!name) return
@@ -734,6 +798,7 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!detailHost || detailTab !== 'files') return
+        if (!fsTree['/']) void loadTree('/')
         void loadFiles(fsPath)
       }, [detailHost, detailTab, cHost])
 
@@ -1210,35 +1275,35 @@ window.__ModuleLoader__.load({
             h('p', { className: 'ops-sub', style: { margin: '0 0 8px', fontSize: '12px' } }, T.logHint),
             h('pre', { className: 'ops-pre', style: { maxHeight: '55vh' } }, logText || (busy === 'logs' ? T.reading : '')))))
 
-      const filesView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-        h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
-        h('div', { className: 'ops-card' },
-          h('div', { className: 'ops-card-h' }, h('span', null, T.files + ' ' + fsPath),
-            h('span', { className: 'ops-chips' },
-              h('label', { className: 'ops-btn ops-btn-sm', style: { display: 'inline-flex', alignItems: 'center' } },
-                T.upload,
-                h('input', { type: 'file', style: { display: 'none' }, onChange: e => { void uploadFile(e.target.files?.[0]); e.target.value = '' } })),
-              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void fsMkdir() } }, T.newFolder))),
-          h('div', { className: 'ops-card-b' },
-            h('div', { className: 'ops-chips' },
-              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { const up = fsPath.split('/').slice(0, -1).join('/') || '/'; void loadFiles(up) } }, T.up),
-              h('input', { className: 'ops-input', style: { flex: '1 1 320px' }, value: fsPath, onChange: e => setFsPath(e.target.value), onKeyDown: e => { if (e.key === 'Enter') void loadFiles() } }),
-              h('button', { className: 'ops-btn ops-btn-sm', disabled: fsBusy === 'list', onClick: () => { void loadFiles() } }, fsBusy === 'list' ? T.reading : T.refresh))),
-          (fsEntries || []).length === 0 ? h('p', { className: 'ops-empty' }, fsBusy ? T.reading : T.empty)
-            : h('div', { className: 'ops-list' }, ...(fsEntries || []).map(entry => h('div', { key: entry.path, className: 'ops-row', style: { gridTemplateColumns: '1fr 90px 140px auto' } },
-                h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
-                  h('span', { className: 'ops-chip' }, entry.dir ? 'DIR' : (entry.link ? 'LNK' : 'FILE')),
-                  h('span', { className: 'ops-mono', title: entry.path, style: { cursor: entry.dir ? 'pointer' : 'default', color: entry.dir ? 'var(--dsw-alias-accent,#4c8dff)' : 'inherit' }, onClick: () => { if (entry.dir) void loadFiles(entry.path) } }, entry.name)),
-                h('span', { className: 'ops-dim' }, entry.dir ? '—' : `${(entry.size / 1024).toFixed(entry.size > 1048576 ? 0 : 1)} KB`),
-                h('span', { className: 'ops-dim' }, String(entry.mtime || '').replace('T', ' ')),
-                h('span', { style: { display: 'flex', gap: '6px', justifyContent: 'flex-end' } },
-                  entry.dir
-                    ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadFiles(entry.path) } }, T.open)
-                    : h('button', { className: 'ops-btn ops-btn-sm', disabled: fsBusy === 'dl:' + entry.path, onClick: () => { void downloadFile(entry.path, entry.name) } }, fsBusy === 'dl:' + entry.path ? '…' : T.download),
-                  h('button', { className: 'ops-btn ops-btn-sm', disabled: fsBusy === 'del:' + entry.path, onClick: () => { void fsDelete(entry.path) } }, T.del)))))),
-        output ? h('pre', { className: 'ops-pre' }, output) : null)
+      const sizeText = (bytes, dir) => {
+        if (dir) return '—'
+        const n = Number(bytes) || 0
+        if (n < 1024) return `${n} B`
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+        if (n < 1024 * 1024 * 1024) return `${(n / 1048576).toFixed(1)} MB`
+        return `${(n / 1073741824).toFixed(1)} GB`
+      }
 
-      const termKey = (event) => {
+      const renderTreeNode = (path, depth) => {
+        const children = (fsTree[path] || []).filter(entry => entry.dir)
+        const open = Boolean(fsOpen[path])
+        return h('div', { key: path },
+          h('div', {
+            className: 'ops-fm-node' + (fsPath === path ? ' on' : ''),
+            style: { paddingLeft: `${6 + depth * 12}px` },
+            onClick: () => goPath(path),
+          },
+            children.length
+              ? h('span', {
+                  className: 'ops-fm-caret',
+                  onClick: event => { event.stopPropagation(); toggleDir(path) },
+                }, open ? '▾' : '▸')
+              : h('span', { className: 'ops-fm-caret' }, ' '),
+            h('span', { className: 'ops-fm-name' }, path === '/' ? '/' : path.split('/').filter(Boolean).pop())),
+          open ? children.map(child => renderTreeNode(child.path, depth + 1)) : null)
+      }
+
+const termKey = (event) => {
         if (!term?.id) return
         if (aiMode) {
           if (event.key === 'Escape') { event.preventDefault(); setAiMode(false); setAiDraft(''); return }
@@ -1267,7 +1332,6 @@ window.__ModuleLoader__.load({
       }
 
 
-      const dhost = () => detailHost || cHost
 
       const loadChannels = async () => {
         try { const data = await api('channels', {}, 20_000); setChannels(data.channels || []) } catch { setChannels([]) }
@@ -1503,17 +1567,7 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(String(e.message || e)) }
       }
 
-      const openHost = (name) => {
-        setDetailHost(name)
-        setCHost(name)
-        setMHost(name)
-        setDetailTab('summary')
-        void loadMonitors(name)
-        void loadHealth(name)
-        void loadCerts(name)
-      }
 
-      const focusTerm = () => { const el = document.getElementById('ops-term'); if (el) el.focus() }
 
       const askHost = async () => {
         const question = askQuestion.trim()
@@ -1582,6 +1636,70 @@ window.__ModuleLoader__.load({
         setAiIntent('')
         focusTerm()
       }
+
+      const filesView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+        h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
+        h('div', { className: 'ops-fm' },
+          h('div', { className: 'ops-fm-tree' },
+            h('div', { className: 'ops-fm-tree-h' }, T.fsTree),
+            h('div', { className: 'ops-fm-tree-body' }, renderTreeNode('/', 0))),
+          h('div', { className: 'ops-fm-main' },
+            h('div', { className: 'ops-chips' },
+              h('input', {
+                className: 'ops-input',
+                style: { flex: '1 1 240px' },
+                value: fsPath,
+                onChange: event => setFsPath(event.target.value),
+                onKeyDown: event => { if (event.key === 'Enter') goPath(fsPath) },
+              }),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: fsBusy === 'list', onClick: () => { void loadFiles(fsPath) } }, T.fsRefresh),
+              h('label', { className: 'ops-btn ops-btn-sm', style: { cursor: 'pointer' } }, T.upload,
+                h('input', { type: 'file', style: { display: 'none' }, onChange: event => { void uploadFile(event.target.files?.[0]); event.target.value = '' } })),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: !fsSel || fsSel.dir, onClick: () => { if (fsSel) void downloadFile(fsSel.path, fsSel.name) } }, T.fsDownload),
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void fsMkdir() } }, T.fsNewFolder),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: !fsSel, onClick: () => { void fsRename() } }, T.fsRename),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: !fsSel, onClick: () => { if (fsSel) void fsDelete(fsSel.path) } }, T.fsDelete)),
+            h('div', { className: 'ops-fm-tablewrap' },
+              !fsEntries || fsEntries.length === 0
+                ? h('p', { className: 'ops-empty' }, fsBusy === 'list' ? T.reading : T.fsEmpty)
+                : h('table', { className: 'ops-fm-table' },
+                    h('thead', null, h('tr', null,
+                      h('th', null, T.fsName),
+                      h('th', null, T.fsSize),
+                      h('th', null, T.fsType),
+                      h('th', null, T.fsMtime),
+                      h('th', null, T.fsPerm),
+                      h('th', null, T.fsOwner))),
+                    h('tbody', null, ...fsEntries.map(entry => h('tr', {
+                      key: entry.path,
+                      className: fsSel && fsSel.path === entry.path ? 'on' : '',
+                      onClick: () => setFsSel(entry),
+                      onDoubleClick: () => { if (entry.dir) goPath(entry.path); else void downloadFile(entry.path, entry.name) },
+                    },
+                      h('td', { className: 'ops-fm-name-cell' }, `${entry.dir ? '📁' : entry.link ? '🔗' : '📄'} ${entry.name}`),
+                      h('td', null, sizeText(entry.size, entry.dir)),
+                      h('td', null, entry.type || (entry.dir ? '文件夹' : '文件')),
+                      h('td', null, entry.mtime || '—'),
+                      h('td', { className: 'ops-mono' }, entry.perm || '—'),
+                      h('td', null, `${entry.owner || '—'}:${entry.group || '—'}`)))))))))
+
+      const dhost = () => detailHost || cHost
+
+      const openHost = (name) => {
+        setDetailHost(name)
+        setCHost(name)
+        setMHost(name)
+        setDetailTab('summary')
+        setFsPath('/')
+        setFsTree({})
+        setFsOpen({ '/': true })
+        setFsSel(null)
+        void loadMonitors(name)
+        void loadHealth(name)
+        void loadCerts(name)
+      }
+
+      const focusTerm = () => { const el = document.getElementById('ops-term'); if (el) el.focus() }
 
       const quickCommands = (Array.isArray(config.quickCommands) && config.quickCommands.length > 0)
         ? config.quickCommands

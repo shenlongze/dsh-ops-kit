@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- File manager rebuilt to match FinalShell: a directory tree on the left and a
+  table on the right with name / size / type / modified / mode / owner, toolbar
+  with refresh, upload, download, new folder, rename and delete, double-click to
+  enter a directory or download a file.
+- `/files` accepts `dirs=1` for the tree; `/fs` gained a `rename` action.
+- Monitor rows show the target and a short type chip; the result dialog lists type.
+- Terminal opens its own SSH connection (no ControlMaster sharing) and offers a
+  Reconnect button after a drop.
+
+
 ## 0.3.9 — 2026-12-02
 
 - The terminal no longer multiplexes over `~/.ssh/config` ControlMaster: a shared

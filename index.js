@@ -671,7 +671,11 @@ function createApiHandler({ connection } = {}) {
 
       if (route === 'files' && method === 'GET') {
         const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
-        sendJson(res, 200, await listDir(cfg, url.searchParams.get('path') ?? '/'))
+        const listing = await listDir(cfg, url.searchParams.get('path') ?? '/')
+        if (url.searchParams.get('dirs') === '1') {
+          listing.entries = listing.entries.filter(entry => entry.dir || entry.link)
+        }
+        sendJson(res, 200, listing)
         return
       }
 
@@ -1810,10 +1814,12 @@ async function listDir(cfg, path) {
       name,
       dir: m[1] === 'd',
       link: m[1] === 'l',
+      type: m[1] === 'd' ? '文件夹' : m[1] === 'l' ? '链接' : '文件',
+      perm: `${m[1]}${m[2]}`,
       size: Number(m[6]),
       owner: m[4],
       group: m[5],
-      mtime: m[7],
+      mtime: m[7].replace('T', ' '),
       path: dir === '/' ? `/${name}` : `${dir}/${name}`,
     }
   }).filter(Boolean).sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name))
@@ -1854,6 +1860,11 @@ async function fsAction(cfg, action, path, confirm) {
   if (action === 'mkdir') {
     const result = await ssh(cfg, `mkdir -p ${JSON.stringify(target)} && echo OK`, 20_000)
     return { host: cfg.name, action, path: target, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
+  }
+  if (action === 'rename') {
+    const to = fsSafePath(path)
+    const result = await ssh(cfg, `mv ${JSON.stringify(target)} ${JSON.stringify(to)} && echo OK`, 20_000)
+    return { host: cfg.name, action, path: to, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
   if (action === 'delete') {
     if (confirm !== true) throw new Error('deleting needs confirm=true')
