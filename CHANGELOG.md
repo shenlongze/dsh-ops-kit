@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Loading feedback throughout: the top bar shows a spinner for any background
+  action, cleanup shows 读取中… while the preview loads and 清理中… while it runs,
+  backup shows 备份中…, and the health / certificate / monitor / service / cron /
+  settings / chart sections show 加载中… instead of looking empty while fetching.
 - Application logs are found now: java process cwd (and ./logs), /opt/*/logs,
   /home/*/logs, /home/*/*/logs, /www/wwwlogs, /usr/local/*/logs. On the real host
   this surfaces /home/project/logs (8.2 GB of sys-error.*.log) which the old

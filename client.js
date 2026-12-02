@@ -161,6 +161,7 @@ window.__ModuleLoader__.load({
       cleanPreviewTitle: '选择要清理的日志', cleanJournalRow: 'systemd 日志裁剪', cleanFilesRow: '轮转日志文件',
       cleanSelectAll: '全选', cleanClear: '清空', cleanBackup: '备份选中', cleanBackupDone: '已备份到服务器', cleanDownloadBackup: '下载备份',
       cleanDownloading: '下载中', cleanEta: '剩余约', cleanNothingSelected: '没有选中任何内容',
+      loadingPreview: '读取中…', backingUp: '备份中…', loadingList: '加载中…', saved: '已保存',
       cleanColSource: '谁产生的', cleanColFile: '文件', cleanColSize: '大小', cleanColAge: '最后修改', cleanColOwner: '属主',
       cleanWillFree: '预计释放', cleanConfirm: '确认清理', cleanCancel: '取消', cleanImpact: '只删除超过保留期的历史日志；正在写的日志、业务数据、数据库、配置都不动。',
       cleanNothing: '没有需要清理的日志（都在保留期内）', cleanSource: '来源', cleanTimeRange: '时间范围',
@@ -284,6 +285,7 @@ window.__ModuleLoader__.load({
       cleanPreviewTitle: 'Pick the logs to remove', cleanJournalRow: 'systemd journal trim', cleanFilesRow: 'Rotated log files',
       cleanSelectAll: 'Select all', cleanClear: 'Clear', cleanBackup: 'Back up selected', cleanBackupDone: 'Backed up on the server', cleanDownloadBackup: 'Download backup',
       cleanDownloading: 'Downloading', cleanEta: 'about', cleanNothingSelected: 'Nothing selected',
+      loadingPreview: 'Loading…', backingUp: 'Backing up…', loadingList: 'Loading…', saved: 'Saved',
       cleanColSource: 'Produced by', cleanColFile: 'File', cleanColSize: 'Size', cleanColAge: 'Modified', cleanColOwner: 'Owner',
       cleanWillFree: 'Frees about', cleanConfirm: 'Clean now', cleanCancel: 'Cancel', cleanImpact: 'Only logs older than the retention window are removed. Live logs, business data, databases and config are untouched.',
       cleanNothing: 'Nothing to clean — everything is inside the retention window', cleanSource: 'Source', cleanTimeRange: 'Range',
@@ -672,9 +674,13 @@ window.__ModuleLoader__.load({
       const [logUsageData, setLogUsageData] = React.useState(null)
       const [logPolicyBusy, setLogPolicyBusy] = React.useState(false)
       const [cleanPreview, setCleanPreview] = React.useState(null)
+      const [loadingMap, setLoadingMap] = React.useState({})
+      const markLoading = (key, value) => setLoadingMap(current => ({ ...current, [key]: value }))
       const [cleanBusy, setCleanBusy] = React.useState(false)
       const [cleanSel, setCleanSel] = React.useState({ journal: true, paths: {} })
       const [cleanBackupFile, setCleanBackupFile] = React.useState(null)
+      const [backupBusy, setBackupBusy] = React.useState(false)
+      const [cleanRunBusy, setCleanRunBusy] = React.useState(false)
       const [logAuto, setLogAuto] = React.useState(false)
       const [sslDomain, setSslDomain] = React.useState('')
       const [sslResult, setSslResult] = React.useState(null)
@@ -1200,10 +1206,12 @@ window.__ModuleLoader__.load({
         const host = mHost || hosts[0]?.name
         if (!host) return
         void (async () => {
+          markLoading('samples', true)
           try {
             const data = await api(`metrics?host=${encodeURIComponent(host)}&hours=${mHours}`)
             setSamples(data.samples || [])
           } catch (e) { setError(String(e.message || e)) }
+          finally { markLoading('samples', false) }
         })()
       }, [detailHost, detailTab, mHost, mHours, hosts])
 
@@ -1232,7 +1240,8 @@ window.__ModuleLoader__.load({
         void (async () => {
           try { setAiModels(await api('ai-models', {}, 15_000)) } catch { /* optional */ }
           void loadChannels()
-          void api('audit?limit=20', {}, 20_000).then(data => setAudit(data.entries || [])).catch(() => {})
+          markLoading('audit', true)
+          void api('audit?limit=20', {}, 20_000).then(data => setAudit(data.entries || [])).catch(() => {}).finally(() => markLoading('audit', false))
         })()
       }, [tab, detailHost])
 
@@ -1319,6 +1328,7 @@ window.__ModuleLoader__.load({
       }
 
       const saveConfig = async () => {
+        setOpBusy('save')
         try {
           const payload = {
             ...config,
@@ -1330,6 +1340,8 @@ window.__ModuleLoader__.load({
           }
           const data = await api('config', { method: 'POST', body: JSON.stringify(payload) })
           if (data.config) setConfig(data.config)
+          setNotice(T.saved)
+          setTimeout(() => setNotice(''), 1500)
           setNotice(T.changed); setTimeout(() => setNotice(''), 2000)
         } catch (e) { setError(String(e.message || e)) }
       }
@@ -1569,6 +1581,25 @@ window.__ModuleLoader__.load({
         return { text: '可以先重新检查一次；仍然异常请联系开发', action: 'recheck', monitor: item }
       }
 
+      const recheckHost = async (host) => {
+        setHostCtx(host.name, { phase: 'checking', message: T.checkingNow })
+        try {
+          await loadBase()
+          try {
+            const fresh = await api(`monitors?host=${encodeURIComponent(host.name)}`, {}, 30_000)
+            setSimpleMonitors(current => ({ ...current, [host.name]: fresh.monitors || [] }))
+          } catch { /* keep old list */ }
+          setHostCtx(host.name, { phase: 'ok', message: T.recovered })
+          setTimeout(() => setSimpleCtx(current => {
+            const next = { ...current }
+            delete next[host.name]
+            return next
+          }), 4000)
+        } catch (e) {
+          setHostCtx(host.name, { phase: 'fail', message: `${T.stillBad}（${String(e.message || e)}）` })
+        }
+      }
+
       const recheckOne = async (host, item) => {
         setHostCtx(host.name, { phase: 'checking', message: T.checkingNow })
         try {
@@ -1689,8 +1720,8 @@ window.__ModuleLoader__.load({
                 : null)
               : null,
             h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
-              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void recheckOne(host, state.failing[0] || { id: state.list[0]?.id }) } }, T.actionRecheck),
-              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void openCleanPreview(host.name) } }, T.actionClean),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: simpleCtx[host.name]?.phase === 'checking', onClick: () => { void recheckHost(host) } }, simpleCtx[host.name]?.phase === 'checking' ? T.checkingNow : T.actionRecheck),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: cleanBusy, onClick: () => { void openCleanPreview(host.name) } }, cleanBusy ? T.loadingPreview : T.actionClean),
               webMonitor
                 ? h('button', { className: 'ops-btn ops-btn-sm', title: T.actionRestartHint, onClick: () => { void restartWebFor(host, webMonitor) } }, T.actionRestartWeb)
                 : null,
@@ -1778,6 +1809,7 @@ window.__ModuleLoader__.load({
 
       const monitorView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         viewHint(T.hintMonitor),
+        loadingMap.samples && samples.length === 0 ? h('p', { className: 'ops-empty' }, T.loadingList) : null,
         h('div', { className: 'ops-chips' },
           detailHost ? null : hostPicker(mHost, setMHost),
           h('span', { className: 'ops-chip' }, T.hours),
@@ -2068,14 +2100,14 @@ window.__ModuleLoader__.load({
       const backupSelected = async () => {
         const paths = selectedLogPaths()
         if (!paths.length) { setError(T.cleanNothingSelected); return }
-        setCleanBusy(true)
+        setBackupBusy(true)
         try {
           const data = await api('log-backup', { method: 'POST', body: JSON.stringify({ host: cleanPreview.host, paths }) }, 300_000)
           if (!data.ok) throw new Error(data.error || 'backup failed')
           setCleanBackupFile(data)
           setNotice(`${T.cleanBackupDone}：${data.path}（${data.sizeMb} MB）`)
           setTimeout(() => setNotice(''), 6000)
-        } catch (e) { setError(String(e.message || e)) } finally { setCleanBusy(false) }
+        } catch (e) { setError(String(e.message || e)) } finally { setBackupBusy(false) }
       }
 
       const downloadBackup = async () => {
@@ -2085,7 +2117,7 @@ window.__ModuleLoader__.load({
 
       const confirmClean = async () => {
         if (!cleanPreview) return
-        setCleanBusy(true)
+        setCleanRunBusy(true)
         try {
           const paths = selectedLogPaths()
           if (!paths.length && !cleanSel.journal) { setError(T.cleanNothingSelected); return }
@@ -2094,7 +2126,7 @@ window.__ModuleLoader__.load({
           setTimeout(() => setNotice(''), 5000)
           setCleanPreview(null)
           await loadLogUsage()
-        } catch (e) { setError(String(e.message || e)) } finally { setCleanBusy(false) }
+        } catch (e) { setError(String(e.message || e)) } finally { setCleanRunBusy(false) }
       }
 
       const cleanByPolicy = async () => {
@@ -2124,7 +2156,7 @@ window.__ModuleLoader__.load({
             logUsageData?.disk !== null && logUsageData?.disk !== undefined ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, `磁盘 ${logUsageData.disk}%`) : null),
           h('span', { className: 'ops-chips' },
             h('button', { className: 'ops-btn ops-btn-sm', disabled: logPolicyBusy, onClick: () => { void loadLogUsage() } }, T.fsRefresh),
-            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: cleanBusy, onClick: () => { void openCleanPreview(cHost) } }, cleanBusy ? T.reading : T.logCleanNow))),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: cleanBusy, onClick: () => { void openCleanPreview(cHost) } }, cleanBusy ? T.loadingPreview : T.logCleanNow))),
         h('div', { className: 'ops-card-b' },
           logUsageData
             ? h('div', null,
@@ -2269,7 +2301,9 @@ const termKey = (event) => {
 
 
       const loadChannels = async () => {
+        markLoading('channels', true)
         try { const data = await api('channels', {}, 20_000); setChannels(data.channels || []) } catch { setChannels([]) }
+        finally { markLoading('channels', false) }
       }
 
       const saveChannel = async () => {
@@ -2296,7 +2330,7 @@ const termKey = (event) => {
         try {
           const data = await api('channels', { method: 'POST', body: JSON.stringify({ action: 'remove', id }) })
           setChannels(data.channels || [])
-        } catch (e) { setError(String(e.message || e)) }
+        } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
       }
 
       const loadHealth = async (host) => {
@@ -2309,8 +2343,10 @@ const termKey = (event) => {
 
       const loadCerts = async (host) => {
         if (!host) return
+        markLoading('certs', true)
         try { const data = await api(`certs?host=${encodeURIComponent(host)}`, {}, 60_000); setCerts(data.certs || []) }
         catch { setCerts([]) }
+        finally { markLoading('certs', false) }
       }
 
       const renewCertsNow = async (dryRun) => {
@@ -2360,8 +2396,10 @@ const termKey = (event) => {
 
       const loadCron = async (host) => {
         if (!host) return
+        markLoading('cron', true)
         try { const data = await api(`cron?host=${encodeURIComponent(host)}`, {}, 30_000); setCronJobs(data.jobs || []) }
         catch { setCronJobs([]) }
+        finally { markLoading('cron', false) }
       }
 
       const addCronJob = async () => {
@@ -2439,7 +2477,9 @@ const termKey = (event) => {
       }
 
       const loadServicesUi = async (host) => {
+        markLoading('services', true)
         try { const data = await api(`services?host=${encodeURIComponent(host)}`, {}, 30_000); setServices(data.services || []) } catch { setServices([]) }
+        finally { markLoading('services', false) }
       }
 
       const loadMaintenance = async (host) => {
@@ -2537,11 +2577,13 @@ const termKey = (event) => {
       }
 
       const loadMonitors = async (host) => {
+        markLoading('monitors', true)
         if (!host) return
         try {
           const data = await api(`monitors?host=${encodeURIComponent(host)}`, {}, 20_000)
           setMonitors(data.monitors || [])
         } catch { setMonitors([]) }
+        finally { markLoading('monitors', false) }
       }
 
       const saveMonitor = async () => {
@@ -3039,7 +3081,9 @@ const termKey = (event) => {
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.auditTitle)),
           h('div', { className: 'ops-card-b' },
-            audit.length === 0
+            loadingMap.audit && audit.length === 0
+              ? h('p', { className: 'ops-empty' }, T.loadingList)
+              : audit.length === 0
               ? h('p', { className: 'ops-empty' }, T.auditEmpty)
               : h('div', null, ...audit.map((entry, index) => h('div', { key: index, className: 'ops-row', style: { gridTemplateColumns: 'auto 1fr auto' } },
                   h('span', { className: 'ops-dim', style: { fontSize: '11px' } }, fmt(entry.at)),
@@ -3127,7 +3171,9 @@ const termKey = (event) => {
               h('input', { className: 'ops-input', style: { flex: '1 1 260px' }, value: cronForm.command, placeholder: T.cronCmd, onChange: e => setCronForm({ ...cronForm, command: e.target.value }) }),
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: opBusy === 'cron', onClick: () => { void addCronJob() } }, T.cronAdd))),
           h('div', { className: 'ops-card-b' },
-            cronJobs.length === 0
+            loadingMap.cron && cronJobs.length === 0
+              ? h('p', { className: 'ops-empty' }, T.loadingList)
+              : cronJobs.length === 0
               ? h('p', { className: 'ops-empty' }, T.cronEmpty)
               : h('div', null, ...cronJobs.map(job => h('div', { key: `${job.index}-${job.raw}`, className: 'ops-row', style: { gridTemplateColumns: '140px 1fr auto' } },
                   h('span', { className: 'ops-mono', style: { fontSize: '12px' } }, job.schedule),
@@ -3199,7 +3245,9 @@ const termKey = (event) => {
             h('button', { className: 'ops-btn ops-btn-sm', disabled: opBusy === 'renew', onClick: () => { void renewCertsNow(true) } }, T.certRenew),
             h('button', { className: 'ops-btn ops-btn-sm', disabled: opBusy === 'renew', onClick: () => { void renewCertsNow(false) } }, T.certRenewReal))),
         h('div', { className: 'ops-card-b' },
-          certs.length === 0
+          loadingMap.certs
+            ? h('p', { className: 'ops-empty' }, T.loadingList)
+            : certs.length === 0
             ? h('p', { className: 'ops-empty' }, T.certNone)
             : h('div', null, ...certs.map(cert => h('div', { key: cert.domain, className: 'ops-row', style: { gridTemplateColumns: '1.2fr 1fr auto' } },
                 h('span', { className: 'ops-mono', style: { fontSize: '12px' } }, cert.domain),
@@ -3228,7 +3276,9 @@ const termKey = (event) => {
             onClick: () => { void createServiceUi() },
           }, T.serviceNew)),
         h('div', { className: 'ops-card-b' },
-          services.length === 0
+          loadingMap.services && services.length === 0
+            ? h('p', { className: 'ops-empty' }, T.loadingList)
+            : services.length === 0
             ? h('p', { className: 'ops-empty' }, T.serviceEmpty)
             : h('div', null, ...services.map(service => h('div', { key: service.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.6fr auto' } },
                 h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
@@ -3243,7 +3293,9 @@ const termKey = (event) => {
           h('span', null, T.monitors, monitors.length ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, String(monitors.length)) : null),
           h('span', { className: 'ops-sub' }, T.monHttpHint)),
         h('div', { className: 'ops-card-b' },
-          monitors.length === 0
+          loadingMap.monitors && monitors.length === 0
+            ? h('p', { className: 'ops-empty' }, T.loadingList)
+            : monitors.length === 0
             ? h('p', { className: 'ops-empty' }, T.monEmpty)
             : h('div', null, ...monitors.map(monitor => h('div', { key: monitor.id, className: 'ops-row', style: { gridTemplateColumns: '1fr 1.1fr auto' } },
                 h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 } },
@@ -3414,7 +3466,7 @@ const termKey = (event) => {
           h('h1', { className: 'ops-title' }, detailHost ? (hosts.find(item => item.name === detailHost)?.alias || detailHost) : T.title),
           h('p', { className: 'ops-sub' }, detailHost ? '这台服务器的全部信息' : (uiMode === 'simple' ? T.simpleSub : T.sub))),
         h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } },
-          busy ? h('span', { className: 'ops-dim' }, '⏳ ' + (busy === 'scan' ? T.rescanning : T.loading)) : null,
+          busy || opBusy ? h('span', { className: 'ops-dim' }, '⏳ ' + (busy === 'scan' ? T.rescanning : busy === 'logs' ? T.reading : T.loading)) : null,
           h('button', {
             className: 'ops-btn ops-btn-sm',
             title: T.modeHint,
@@ -3567,12 +3619,12 @@ const termKey = (event) => {
             ? h('p', { className: 'ops-ok', style: { margin: '8px 0 0', fontSize: '12px' } }, `${T.cleanBackupDone}：${cleanBackupFile.path}（${cleanBackupFile.sizeMb} MB）`)
             : null,
           h('div', { className: 'ops-chips', style: { marginTop: '14px', justifyContent: 'flex-end' } },
-            h('button', { className: 'ops-btn ops-btn-sm', disabled: cleanBusy, onClick: () => { void backupSelected() } }, T.cleanBackup),
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: backupBusy || cleanRunBusy, onClick: () => { void backupSelected() } }, backupBusy ? T.backingUp : T.cleanBackup),
             cleanBackupFile
               ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void downloadBackup() } }, T.cleanDownloadBackup)
               : null,
             h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setCleanPreview(null) }, T.cleanCancel),
-            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: cleanBusy, onClick: () => { void confirmClean() } }, cleanBusy ? T.cleaning : T.cleanConfirm)))) : null
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: backupBusy || cleanRunBusy, onClick: () => { void confirmClean() } }, cleanRunBusy ? T.cleaning : T.cleanConfirm)))) : null
 
       return h('div', { className: 'ops-page' },
         h('style', null, CSS),
