@@ -1010,6 +1010,32 @@ function createApiHandler({ connection } = {}) {
         return
       }
 
+      if (route === 'upload-status' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await uploadStatus(cfg, url.searchParams.get('path') ?? ''))
+        return
+      }
+
+      if (route === 'upload-chunk' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await uploadChunk(cfg, String(body.path ?? ''), body.offset, body.base64))
+        return
+      }
+
+      if (route === 'upload-finish' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await uploadFinish(cfg, String(body.path ?? '')))
+        return
+      }
+
+      if (route === 'download-chunk' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await downloadChunk(cfg, url.searchParams.get('path') ?? '', url.searchParams.get('offset'), url.searchParams.get('length')))
+        return
+      }
+
       sendJson(res, 404, { error: 'not found' })
     } catch (error) {
       sendJson(res, 500, { error: error?.message ?? String(error) })
@@ -2156,7 +2182,139 @@ function terminalClose(id) {
   return { ok: true }
 }
 
-export const __files = { readTextFile, writeTextFile, fsAction, listDir }
+
+
+/** Run a remote command with a binary stdin payload (large data never goes in argv). */
+async function sshStdin(cfg, command, buffer, timeoutMs = 180_000) {
+  const secrets = await loadSecrets()
+  const secret = secrets[cfg.name]
+  if (secret?.password) {
+    const ssh2 = loadSsh2()
+    if (!ssh2) throw new Error('ssh2 is not available in this profile')
+    const conn = new ssh2.Client()
+    const password = Buffer.from(secret.password, 'base64').toString('utf8')
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { try { conn.end() } catch {} ; reject(new Error('command timeout')) }, timeoutMs)
+      conn.on('ready', () => {
+        conn.exec(command, (error, stream) => {
+          if (error) { clearTimeout(timer); reject(error); return }
+          let stdout = ''
+          let stderr = ''
+          stream.on('data', chunk => { stdout += chunk.toString('utf8') })
+          stream.stderr.on('data', chunk => { stderr += chunk.toString('utf8') })
+          stream.on('close', (code) => {
+            clearTimeout(timer)
+            try { conn.end() } catch {}
+            resolve({ ok: code === 0, code: code ?? 0, stdout, stderr })
+          })
+          stream.end(buffer)
+        })
+      })
+      conn.on('error', (error) => { clearTimeout(timer); reject(error) })
+      conn.connect({
+        host: cfg.host,
+        port: Number(cfg.port || 22),
+        username: cfg.user || process.env.USER,
+        password,
+        readyTimeout: 15_000,
+      })
+    })
+  }
+
+  const args = [
+    '-o', 'BatchMode=yes',
+    '-o', 'ConnectTimeout=8',
+    '-o', 'StrictHostKeyChecking=accept-new',
+    '-o', 'ServerAliveInterval=15',
+  ]
+  if (cfg.port) args.push('-p', String(cfg.port))
+  if (cfg.key) args.push('-i', cfg.key)
+  args.push(`${cfg.user ? cfg.user + '@' : ''}${cfg.host}`, command)
+
+  return await new Promise((resolve, reject) => {
+    const child = spawn('ssh', args, { env: { ...process.env } })
+    let stdout = ''
+    let stderr = ''
+    const timer = setTimeout(() => { try { child.kill() } catch {} ; reject(new Error('command timeout')) }, timeoutMs)
+    child.stdout.on('data', chunk => { stdout += chunk.toString('utf8') })
+    child.stderr.on('data', chunk => { stderr += chunk.toString('utf8') })
+    child.on('error', (error) => { clearTimeout(timer); reject(error) })
+    child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, code: code ?? 0, stdout, stderr }) })
+    child.stdin.on('error', () => { /* remote may close early */ })
+    child.stdin.end(buffer)
+  })
+}
+
+/* ---------- chunked upload / download for progress and resume ---------- */
+
+const CHUNK_MAX = 8 * 1024 * 1024
+
+/** Bytes already written to <path>.part, for resumable uploads. */
+async function uploadStatus(cfg, path) {
+  const target = fsSafePath(path)
+  const result = await ssh(cfg, `stat -c%s ${JSON.stringify(target + '.part')} 2>/dev/null || echo 0`, 10_000)
+  return { host: cfg.name, path: target, bytes: Number(String(result.stdout || '0').trim()) || 0 }
+}
+
+/** Append one base64 chunk at the given offset of <path>.part. */
+async function uploadChunk(cfg, path, offset, base64) {
+  const target = fsSafePath(path)
+  const part = `${target}.part`
+  const expected = Number(offset) || 0
+  const buffer = Buffer.from(String(base64 || ''), 'base64')
+  if (buffer.length === 0) return { host: cfg.name, ok: true, bytes: expected }
+  if (buffer.length > CHUNK_MAX) throw new Error('chunk too large')
+  const command = [
+    `size=$(stat -c%s ${JSON.stringify(part)} 2>/dev/null || echo 0)`,
+    `if [ "$size" -ne ${expected} ]; then echo "OFFSET_MISMATCH $size"; exit 3; fi`,
+    `cat >> ${JSON.stringify(part)}`,
+    `stat -c%s ${JSON.stringify(part)}`,
+  ].join('\n')
+  const result = await sshStdin(cfg, command, buffer, 180_000)
+  if (result.code === 3) {
+    return { host: cfg.name, ok: false, offsetMismatch: true, error: cleanStderr(result.stderr).trim() || 'offset mismatch' }
+  }
+  return {
+    host: cfg.name,
+    ok: result.ok,
+    bytes: Number(String(result.stdout || '').trim().split('\n').pop()) || 0,
+    error: result.ok ? '' : cleanStderr(result.stderr),
+  }
+}
+
+/** Move <path>.part into place, backing up the previous file first. */
+async function uploadFinish(cfg, path) {
+  const target = fsSafePath(path)
+  const part = `${target}.part`
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  const command = [
+    `test -f ${JSON.stringify(part)} || { echo MISSING_PART; exit 4; }`,
+    `cp -a ${JSON.stringify(target)} ${JSON.stringify(`${target}.bak.${stamp}`)} 2>/dev/null || true`,
+    `mv -f ${JSON.stringify(part)} ${JSON.stringify(target)} && echo OK`,
+    `stat -c%s ${JSON.stringify(target)}`,
+  ].join('\n')
+  const result = await ssh(cfg, command, 60_000)
+  return {
+    host: cfg.name,
+    ok: result.ok && Number(String(result.stdout || '').trim().split('\n').pop()) >= 0,
+    bytes: Number(String(result.stdout || '').trim().split('\n').pop()) || 0,
+    error: result.ok ? '' : cleanStderr(result.stderr),
+  }
+}
+
+/** A byte range of a file as base64, so the browser can show progress. */
+async function downloadChunk(cfg, path, offset, length) {
+  const target = fsSafePath(path)
+  const start = Math.max(0, Number(offset) || 0)
+  const count = Math.min(CHUNK_MAX, Math.max(1, Number(length) || CHUNK_MAX))
+  const sizeResult = await ssh(cfg, `stat -c%s ${JSON.stringify(target)} 2>/dev/null || echo 0`, 10_000)
+  const size = Number(String(sizeResult.stdout || '0').trim()) || 0
+  const result = await ssh(cfg, `dd if=${JSON.stringify(target)} bs=1 skip=${start} count=${count} 2>/dev/null | base64 -w0`, 180_000)
+  if (!result.ok) throw new Error(cleanStderr(result.stderr) || 'cannot read file')
+  return { host: cfg.name, path: target, size, offset: start, base64: String(result.stdout || '').replace(/\s+/g, '') }
+}
+
+export const __files = { readTextFile, writeTextFile, fsAction, listDir, uploadStatus, uploadChunk, uploadFinish, downloadChunk }
 
 export const __terminal = { openTerminal, terminalPoll, terminalInput, terminalResize, terminalClose }
 

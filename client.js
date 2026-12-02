@@ -108,6 +108,9 @@ window.__ModuleLoader__.load({
       fsName: '文件名', fsSize: '大小', fsType: '类型', fsMtime: '修改时间', fsPerm: '权限', fsOwner: '用户/用户组',
       fsEmpty: '这个目录是空的', fsRenamePrompt: '新名称', fsTree: '目录树',
       fsChmod: '权限', fsCompress: '压缩', fsExtract: '解压', fsEdit: '编辑', fsSave: '保存', fsCancel: '取消',
+      fsFav: '收藏', fsFavRemove: '取消收藏', fsFavorites: '收藏', fsRecent: '最近访问', fsPreview: '预览',
+      fsUploading: '上传中', fsDownloading: '下载中', fsResume: '断点续传', fsTooBig: '文件超过 100 MB，面板不传输',
+      fsPreviewClose: '关闭预览', fsImage: '图片预览',
       fsChmodPrompt: '权限（例如 644，或 u+x）', fsArchivePrompt: '压缩包文件名', fsExtractTo: '解压到', fsBinary: '这是二进制文件，不能在面板里编辑',
       fsSelectedCount: '已选', fsEditTitle: '编辑文件', fsBackupNote: '保存前会自动生成 .bak 备份',
       files: '文件', upload: '上传', newFolder: '新建文件夹', size: '大小', modified: '修改时间', open: '进入', download: '下载', del: '删除', folderName: '文件夹名', confirmDel: '删除这个路径？',
@@ -201,6 +204,9 @@ window.__ModuleLoader__.load({
       fsName: 'Name', fsSize: 'Size', fsType: 'Type', fsMtime: 'Modified', fsPerm: 'Mode', fsOwner: 'Owner',
       fsEmpty: 'This directory is empty', fsRenamePrompt: 'New name', fsTree: 'Tree',
       fsChmod: 'Mode', fsCompress: 'Compress', fsExtract: 'Extract', fsEdit: 'Edit', fsSave: 'Save', fsCancel: 'Cancel',
+      fsFav: 'Favourite', fsFavRemove: 'Unfavourite', fsFavorites: 'Favourites', fsRecent: 'Recent', fsPreview: 'Preview',
+      fsUploading: 'Uploading', fsDownloading: 'Downloading', fsResume: 'resumed', fsTooBig: 'File is over 100 MB',
+      fsPreviewClose: 'Close preview', fsImage: 'Image preview',
       fsChmodPrompt: 'Mode (644, or u+x)', fsArchivePrompt: 'Archive name', fsExtractTo: 'Extract to', fsBinary: 'Binary file — not editable here',
       fsSelectedCount: 'selected', fsEditTitle: 'Edit file', fsBackupNote: 'A .bak backup is written before saving',
       files: 'Files', upload: 'Upload', newFolder: 'New folder', size: 'Size', modified: 'Modified', open: 'Open', download: 'Download', del: 'Delete', folderName: 'Folder name', confirmDel: 'Delete this path?',
@@ -270,6 +276,8 @@ window.__ModuleLoader__.load({
 .ops-meta{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-copy{border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
 .ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
+.ops-progress{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
+.ops-progress i{display:block;height:100%;background:var(--dsw-alias-accent,#4c8dff);transition:width .2s}
 .ops-fm{display:flex;gap:12px;align-items:flex-start}
 .ops-fm-tree{width:230px;flex:0 0 230px;border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;max-height:64vh;overflow:auto;background:var(--dsw-alias-bg,#16191d)}
 .ops-fm-tree-h{padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border,#3a3f45);font-size:12px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
@@ -499,6 +507,9 @@ window.__ModuleLoader__.load({
       const [fsSel, setFsSel] = React.useState(null)
       const [fsSelSet, setFsSelSet] = React.useState({})
       const [fsEdit, setFsEdit] = React.useState(null)
+      const [fsProgress, setFsProgress] = React.useState(null)
+      const [fsPreview, setFsPreview] = React.useState(null)
+      const [fsFavs, setFsFavs] = React.useState({ favs: [], recents: [] })
       const [fsBusy, setFsBusy] = React.useState('')
       const [adding, setAdding] = React.useState(false)
 
@@ -602,35 +613,109 @@ window.__ModuleLoader__.load({
         try {
           const data = await api(`files?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(target)}`, {}, timeoutFor('action'))
           setFsEntries(data.entries || []); setFsPath(data.path || target); setError('')
+          try { addRecent(data.path || target) } catch { /* ignore */ }
         } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const CHUNK_BYTES = 4 * 1024 * 1024
+      const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i
+
+      const hostFsKey = () => `ops-kit:fs:${cHost || hosts[0]?.name || 'default'}`
+
+      const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+        reader.onerror = () => reject(new Error('read failed'))
+        reader.readAsDataURL(blob)
+      })
+
+      const loadFavs = () => {
+        try {
+          const raw = localStorage.getItem(hostFsKey())
+          setFsFavs(raw ? JSON.parse(raw) : { favs: [], recents: [] })
+        } catch { setFsFavs({ favs: [], recents: [] }) }
+      }
+
+      const saveFavs = (next) => {
+        setFsFavs(next)
+        try { localStorage.setItem(hostFsKey(), JSON.stringify(next)) } catch { /* private mode */ }
+      }
+
+      const addRecent = (path) => {
+        const next = { ...fsFavs, recents: [path, ...fsFavs.recents.filter(item => item !== path)].slice(0, 8) }
+        saveFavs(next)
+      }
+
+      const toggleFav = (path) => {
+        const has = fsFavs.favs.includes(path)
+        saveFavs({ ...fsFavs, favs: has ? fsFavs.favs.filter(item => item !== path) : [path, ...fsFavs.favs].slice(0, 12) })
       }
 
       const downloadFile = async (path, name) => {
         setFsBusy('dl:' + path)
         try {
-          const data = await api(`download?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(path)}`, {}, 120_000)
-          const bytes = Uint8Array.from(atob(data.base64 || ''), ch => ch.charCodeAt(0))
-          const url = URL.createObjectURL(new Blob([bytes]))
+          const first = await api(`download-chunk?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(path)}&offset=0&length=1`, {}, 60_000)
+          const size = Number(first.size) || 0
+          if (size > 100 * 1024 * 1024) { setError(T.fsTooBig); return }
+          const parts = []
+          let offset = 0
+          setFsProgress({ label: T.fsDownloading, name, done: 0, total: size })
+          while (offset < size) {
+            const chunk = await api(`download-chunk?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(path)}&offset=${offset}&length=${CHUNK_BYTES}`, {}, 300_000)
+            const bytes = Uint8Array.from(atob(chunk.base64 || ''), ch => ch.charCodeAt(0))
+            if (bytes.length === 0) break
+            parts.push(bytes)
+            offset += bytes.length
+            setFsProgress({ label: T.fsDownloading, name, done: offset, total: size })
+          }
+          const url = URL.createObjectURL(new Blob(parts))
           const a = document.createElement('a')
-          a.href = url; a.download = name || 'download'; a.click()
-          setTimeout(() => URL.revokeObjectURL(url), 2000)
-        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+          a.href = url
+          a.download = name || 'download'
+          a.click()
+          setTimeout(() => URL.revokeObjectURL(url), 3000)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy(''); setFsProgress(null) }
       }
 
       const uploadFile = async (file) => {
         if (!file) return
+        if (file.size > 100 * 1024 * 1024) { setError(T.fsTooBig); return }
+        const target = (fsPath === '/' ? '' : fsPath) + '/' + file.name
         setFsBusy('upload')
         try {
-          const base64 = await new Promise((resolve, reject) => {
-            const reader = new FileReader()
-            reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
-            reader.onerror = () => reject(new Error('read failed'))
-            reader.readAsDataURL(file)
-          })
-          const target = (fsPath === '/' ? '' : fsPath) + '/' + file.name
-          await api('upload', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, path: target, base64 }) }, 180_000)
+          const status = await api(`upload-status?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(target)}`, {}, 30_000)
+          let offset = Math.min(Number(status.bytes) || 0, file.size)
+          if (offset > 0) setNotice(`${T.fsResume} ${offset} B`)
+          setFsProgress({ label: T.fsUploading, name: file.name, done: offset, total: file.size })
+          while (offset < file.size) {
+            const slice = file.slice(offset, Math.min(offset + CHUNK_BYTES, file.size))
+            const base64 = await blobToBase64(slice)
+            const res = await api('upload-chunk', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, path: target, offset, base64 }) }, 300_000)
+            if (!res.ok) throw new Error(res.error || 'chunk failed')
+            offset = Number(res.bytes) || offset + slice.size
+            setFsProgress({ label: T.fsUploading, name: file.name, done: offset, total: file.size })
+          }
+          const done = await api('upload-finish', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, path: target }) }, 120_000)
+          if (!done.ok) throw new Error(done.error || 'finish failed')
+          setNotice(`${file.name} ✓`)
+          setTimeout(() => setNotice(''), 3000)
           await loadFiles(fsPath)
-        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy(''); setFsProgress(null) }
+      }
+
+      const previewImage = async (entry) => {
+        setFsPreview({ name: entry.name, loading: true })
+        try {
+          const data = await api(`download?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(entry.path)}`, {}, 120_000)
+          const lower = entry.name.toLowerCase()
+          const mime = lower.endsWith('.svg') ? 'image/svg+xml'
+            : lower.endsWith('.png') ? 'image/png'
+            : lower.endsWith('.gif') ? 'image/gif'
+            : lower.endsWith('.webp') ? 'image/webp'
+            : lower.endsWith('.bmp') ? 'image/bmp'
+            : 'image/jpeg'
+          setFsPreview({ name: entry.name, dataUrl: `data:${mime};base64,${data.base64 || ''}`, size: data.size })
+        } catch (e) { setFsPreview(null); setError(String(e.message || e)) }
       }
 
       const fsDelete = async (path) => {
@@ -1736,6 +1821,11 @@ const termKey = (event) => {
                 onChange: event => setFsPath(event.target.value),
                 onKeyDown: event => { if (event.key === 'Enter') goPath(fsPath) },
               }),
+              h('button', {
+                className: 'ops-btn ops-btn-sm',
+                title: fsFavs.favs.includes(fsPath) ? T.fsFavRemove : T.fsFav,
+                onClick: () => toggleFav(fsPath),
+              }, fsFavs.favs.includes(fsPath) ? '★' : '☆'),
               h('button', { className: 'ops-btn ops-btn-sm', disabled: fsBusy === 'list', onClick: () => { void loadFiles(fsPath) } }, T.fsRefresh),
               h('label', { className: 'ops-btn ops-btn-sm', style: { cursor: 'pointer' } }, T.upload,
                 h('input', { type: 'file', style: { display: 'none' }, onChange: event => { void uploadFile(event.target.files?.[0]); event.target.value = '' } })),
@@ -1747,6 +1837,29 @@ const termKey = (event) => {
               h('button', { className: 'ops-btn ops-btn-sm', disabled: !fsSel, onClick: () => { void fsRename() } }, T.fsRename),
               h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length === 0, onClick: () => { const paths = selectedPaths(); if (paths.length && window.confirm(`${T.confirmDel} ${paths.length} 项？`)) { void (async () => { setFsBusy('del'); try { await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'delete', paths, confirm: true }) }, timeoutFor('action')); setFsSelSet({}); setFsSel(null); await loadFiles(fsPath) } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') } })() } } }, T.fsDelete),
               selectedPaths().length ? h('span', { className: 'ops-dim', style: { fontSize: '12px' } }, `${T.fsSelectedCount} ${selectedPaths().length}`) : null),
+            fsProgress
+              ? h('div', null,
+                  h('div', { className: 'ops-dim', style: { fontSize: '12px' } },
+                    `${fsProgress.label} ${fsProgress.name} · ${(fsProgress.done / 1024 / 1024).toFixed(1)} / ${(fsProgress.total / 1024 / 1024).toFixed(1)} MB`),
+                  h('div', { className: 'ops-progress' }, h('i', { style: { width: `${fsProgress.total ? Math.round((fsProgress.done / fsProgress.total) * 100) : 0}%` } })))
+              : null,
+            (fsFavs.favs.length || fsFavs.recents.length)
+              ? h('div', { className: 'ops-chips', style: { flexWrap: 'wrap' } },
+                  fsFavs.favs.length ? h('span', { className: 'ops-chip' }, `★ ${T.fsFavorites}`) : null,
+                  ...fsFavs.favs.map(path => h('button', {
+                    key: 'fav' + path,
+                    className: 'ops-btn ops-btn-sm',
+                    title: path,
+                    onClick: () => goPath(path),
+                  }, path.length > 28 ? '…' + path.slice(-26) : path)),
+                  fsFavs.recents.length ? h('span', { className: 'ops-chip' }, T.fsRecent) : null,
+                  ...fsFavs.recents.filter(path => !fsFavs.favs.includes(path)).slice(0, 5).map(path => h('button', {
+                    key: 'rec' + path,
+                    className: 'ops-btn ops-btn-sm',
+                    title: path,
+                    onClick: () => goPath(path),
+                  }, path.length > 28 ? '…' + path.slice(-26) : path)))
+              : null,
             h('div', { className: 'ops-fm-tablewrap' },
               !fsEntries || fsEntries.length === 0
                 ? h('p', { className: 'ops-empty' }, fsBusy === 'list' ? T.reading : T.fsEmpty)
@@ -1764,7 +1877,7 @@ const termKey = (event) => {
                       key: entry.path,
                       className: fsSel && fsSel.path === entry.path ? 'on' : '',
                       onClick: () => setFsSel(entry),
-                      onDoubleClick: () => { if (entry.dir) goPath(entry.path); else void openEditor(entry) },
+                      onDoubleClick: () => { if (entry.dir) goPath(entry.path); else if (IMAGE_EXT.test(entry.name)) void previewImage(entry); else void openEditor(entry) },
                     },
                       h('td', null, h('input', { type: 'checkbox', checked: Boolean(fsSelSet[entry.path]), onChange: () => toggleSelect(entry), onClick: event => event.stopPropagation() })),
                       h('td', { className: 'ops-fm-name-cell' }, `${entry.dir ? '📁' : entry.link ? '🔗' : '📄'} ${entry.name}`),
@@ -2390,6 +2503,21 @@ const termKey = (event) => {
             h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setFsEdit(null) }, T.fsCancel),
             h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: fsEdit.binary || fsEdit.loading || fsBusy === 'save', onClick: () => { void saveEditor() } }, fsBusy === 'save' ? T.reading : T.fsSave)))) : null
 
+      const fsPreviewView = fsPreview ? h('div', { className: 'ops-modal-mask', onClick: () => setFsPreview(null) },
+        h('div', { className: 'ops-modal', style: { width: 'min(1000px, 100%)' }, onClick: event => event.stopPropagation() },
+          h('div', { className: 'ops-modal-h' },
+            h('span', { className: 'ops-modal-title' }, `${T.fsImage} · ${fsPreview.name}`),
+            h('button', { className: 'ops-modal-x', onClick: () => setFsPreview(null) }, '✕')),
+          fsPreview.loading
+            ? h('p', { className: 'ops-sub' }, T.loading)
+            : h('img', {
+                src: fsPreview.dataUrl,
+                alt: fsPreview.name,
+                style: { maxWidth: '100%', maxHeight: '70vh', minHeight: '120px', display: 'block', margin: '0 auto', background: '#0b0e11', borderRadius: '8px', objectFit: 'contain' },
+              }),
+          h('div', { className: 'ops-chips', style: { marginTop: '12px', justifyContent: 'flex-end' } },
+            h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setFsPreview(null) }, T.fsPreviewClose)))) : null
+
       return h('div', { className: 'ops-page' },
         h('style', null, CSS),
         header,
@@ -2397,7 +2525,8 @@ const termKey = (event) => {
         error ? h('p', { className: 'ops-err' }, error) : null,
         body,
         monitorDialogView,
-        fsEditView)
+        fsEditView,
+        fsPreviewView)
     }
 
     /** Keeps a render error visible instead of leaving an empty page. */

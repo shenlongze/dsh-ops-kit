@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- File transfers: resumable chunked upload with a progress bar (4 MB chunks,
+  `.part` kept on the host), chunked download with progress, 100 MB ceiling.
+- Favourites and recent paths per host (kept in the browser).
+- Double-click an image to preview it inline.
 - File manager: multi-select with bulk download / delete, chmod (numeric or
   symbolic), compress (tar.gz/zip) and extract, and a text editor (512 KB cap,
   `.bak.<ts>` before saving).
