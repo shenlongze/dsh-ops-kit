@@ -81,6 +81,8 @@ window.__ModuleLoader__.load({
       monInterval: '间隔（分钟）', monAdd: '添加并检查', monCheck: '检查', monRemove: '删除', monEmpty: '还没有监控项，可以加一个心跳检查',
       monHttpHint: 'http：填 URL，如 https://example.com；port：填 host:port；process：填进程关键字；service：填 systemd 单元名',
       monLast: '最近', monNever: '未检查', monEdit: '编辑', monSave: '保存修改', monCancel: '取消',
+      monOk: '服务正常', monBad: '检查失败', monHint: '排查方向', monDiag: '一键排查', monDiaging: '排查中…',
+      monResult: '这次检查结果', monClose: '关闭', monDiagTitle: '排查结果', monChecked: '检查于',
       monPreset: '一键模板', monScript: '脚本（退出码 0 = 正常）', monLanguage: '语言',
       monScriptHint: '脚本在服务器上用对应解释器执行，退出码 0 视为正常；python 需要 python3，js 需要 node。',
       monTypes: [['http', '网站能不能打开'], ['port', '端口通不通'], ['process', '程序还在不在'], ['service', '系统服务在不在'], ['script', '自己写检查脚本']],
@@ -164,6 +166,8 @@ window.__ModuleLoader__.load({
       monInterval: 'Interval (min)', monAdd: 'Add and check', monCheck: 'Check', monRemove: 'Remove', monEmpty: 'No monitors yet — add a heartbeat check',
       monHttpHint: 'http: URL like https://example.com; port: host:port; process: pattern; service: systemd unit',
       monLast: 'last', monNever: 'never', monEdit: 'Edit', monSave: 'Save', monCancel: 'Cancel',
+      monOk: 'Healthy', monBad: 'Check failed', monHint: 'Where to look', monDiag: 'Diagnose', monDiaging: 'Diagnosing…',
+      monResult: 'Result', monClose: 'Close', monDiagTitle: 'Diagnosis', monChecked: 'checked at',
       monPreset: 'Presets', monScript: 'Script (exit 0 = healthy)', monLanguage: 'Language',
       monScriptHint: 'Runs on the host with the chosen interpreter; exit code 0 means healthy. python needs python3, js needs node.',
       monTypes: [['http', 'Website reachable'], ['port', 'Port open'], ['process', 'Process alive'], ['service', 'System service active'], ['script', 'Custom script']],
@@ -250,6 +254,15 @@ window.__ModuleLoader__.load({
 .ops-meta{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-copy{border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
 .ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
+.ops-modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:60;padding:20px}
+.ops-modal{width:min(720px,100%);max-height:82vh;overflow:auto;background:var(--dsw-alias-bg,#16191d);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:12px;padding:18px 20px}
+.ops-modal-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.ops-modal-title{font-size:15px;font-weight:600}
+.ops-modal-x{border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:18px;cursor:pointer;line-height:1}
+.ops-modal-row{display:flex;gap:10px;font-size:13px;line-height:1.7;padding:3px 0}
+.ops-modal-row b{min-width:64px;color:var(--dsw-alias-text-secondary,#9aa0a6);font-weight:500}
+.ops-result-ok{color:#3fbf7f;font-weight:600}
+.ops-result-bad{color:#ff6b6b;font-weight:600}
 .ops-composer{display:flex;gap:8px;align-items:flex-end;padding:10px 14px;border-top:1px solid var(--dsw-alias-border,#3a3f45)}
 `
 
@@ -429,6 +442,7 @@ window.__ModuleLoader__.load({
       const [monitors, setMonitors] = React.useState([])
       const [monForm, setMonForm] = React.useState({ type: 'http', target: '', label: '', intervalMinutes: 5, language: 'shell', script: '' })
       const [monEditId, setMonEditId] = React.useState('')
+      const [monDialog, setMonDialog] = React.useState(null)
       const [monBusy, setMonBusy] = React.useState('')
       const [health, setHealth] = React.useState(null)
       const [certs, setCerts] = React.useState([])
@@ -1460,10 +1474,20 @@ window.__ModuleLoader__.load({
       }
 
       const testMonitor = async (id) => {
+        const monitor = monitors.find(item => item.id === id) || { id }
         setMonBusy('test:' + id)
         try {
-          await api('monitors', { method: 'POST', body: JSON.stringify({ host: detailHost || cHost, action: 'test', id }) }, 30_000)
+          const data = await api('monitors', { method: 'POST', body: JSON.stringify({ host: detailHost || cHost, action: 'test', id }) }, 45_000)
+          setMonDialog({ monitor, result: data.result, hints: data.hints || [], diag: null })
           await loadMonitors(detailHost || cHost)
+        } catch (e) { setError(String(e.message || e)) } finally { setMonBusy('') }
+      }
+
+      const diagnoseMonitorUi = async (id) => {
+        setMonBusy('diag:' + id)
+        try {
+          const data = await api('monitors', { method: 'POST', body: JSON.stringify({ host: detailHost || cHost, action: 'diagnose', id }) }, 60_000)
+          setMonDialog(current => (current ? { ...current, diag: data } : current))
         } catch (e) { setError(String(e.message || e)) } finally { setMonBusy('') }
       }
 
@@ -2090,12 +2114,52 @@ window.__ModuleLoader__.load({
         : h('div', { className: 'ops-tabs' }, ...topTabs.map(([index, label]) =>
             h('button', { key: label, className: `ops-tab${tab === index ? ' on' : ''}`, onClick: () => setTab(index) }, label)))
 
+      const monitorDialogView = monDialog ? h('div', {
+        className: 'ops-modal-mask',
+        onClick: () => setMonDialog(null),
+      },
+        h('div', { className: 'ops-modal', onClick: event => event.stopPropagation() },
+          h('div', { className: 'ops-modal-h' },
+            h('span', { className: 'ops-modal-title' }, monDialog.monitor.label || `${monDialog.monitor.type} ${monDialog.monitor.target || ''}`),
+            h('button', { className: 'ops-modal-x', onClick: () => setMonDialog(null) }, '✕')),
+          h('div', {
+            className: monDialog.result?.ok ? 'ops-result-ok' : 'ops-result-bad',
+            style: { fontSize: '15px', marginBottom: '10px' },
+          }, monDialog.result?.ok ? `✓ ${T.monOk}` : `✕ ${T.monBad}`),
+          h('div', { className: 'ops-modal-row' }, h('b', null, '目标'), h('span', { className: 'ops-mono' }, monDialog.monitor.target || '—')),
+          h('div', { className: 'ops-modal-row' }, h('b', null, '详情'), h('span', null, monDialog.result?.detail || '—')),
+          h('div', { className: 'ops-modal-row' }, h('b', null, T.monResult), h('span', null,
+            `${monDialog.result?.ms ?? '—'}ms · ${T.monChecked} ${monDialog.result?.at ? fmt(monDialog.result.at) : '—'}`)),
+          !monDialog.result?.ok && monDialog.hints.length
+            ? h('div', { style: { marginTop: '12px' } },
+                h('div', { className: 'ops-sub', style: { marginBottom: '6px' } }, T.monHint),
+                ...monDialog.hints.map((hint, index) => h('div', { key: index, style: { fontSize: '13px', lineHeight: 1.8 } }, `· ${hint}`)))
+            : null,
+          !monDialog.result?.ok
+            ? h('div', { className: 'ops-chips', style: { marginTop: '12px' } },
+                h('button', {
+                  className: 'ops-btn ops-btn-primary ops-btn-sm',
+                  disabled: monBusy === 'diag:' + monDialog.monitor.id,
+                  onClick: () => { void diagnoseMonitorUi(monDialog.monitor.id) },
+                }, monBusy === 'diag:' + monDialog.monitor.id ? T.monDiaging : T.monDiag))
+            : null,
+          monDialog.diag
+            ? h('div', { style: { marginTop: '14px' } },
+                h('div', { className: 'ops-sub', style: { marginBottom: '6px' } }, T.monDiagTitle),
+                ...monDialog.diag.checks.map((check, index) => h('div', { key: index, style: { marginBottom: '10px' } },
+                  h('div', { className: check.ok ? 'ops-ok' : 'ops-warn', style: { fontSize: '12.5px' } }, `${check.ok ? '✓' : '·'} ${check.label}`),
+                  h('pre', { className: 'ops-pre', style: { maxHeight: '180px', marginTop: '4px' } }, check.output))))
+            : null,
+          h('div', { className: 'ops-chips', style: { marginTop: '14px', justifyContent: 'flex-end' } },
+            h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setMonDialog(null) }, T.monClose)))) : null
+
       return h('div', { className: 'ops-page' },
         h('style', null, CSS),
         header,
         nav,
         error ? h('p', { className: 'ops-err' }, error) : null,
-        body)
+        body,
+        monitorDialogView)
     }
 
     /** Keeps a render error visible instead of leaving an empty page. */

@@ -816,7 +816,16 @@ function createApiHandler({ connection } = {}) {
           monitor.last = result
           monitor.lastOk = result.ok
           await saveMonitors(all)
-          sendJson(res, 200, { host: cfg.name, id: monitor.id, result })
+          sendJson(res, 200, {
+            host: cfg.name, id: monitor.id, label: monitor.label, type: monitor.type, target: monitor.target,
+            result, hints: result.ok ? [] : monitorHints(monitor, result),
+          })
+          return
+        }
+        if (body.action === 'diagnose' && body.id) {
+          const monitor = list.find(item => item.id === body.id)
+          if (!monitor) { sendJson(res, 404, { error: 'monitor not found' }); return }
+          sendJson(res, 200, await diagnoseMonitor(cfg, monitor))
           return
         }
         const monitor = {
@@ -2820,6 +2829,102 @@ async function releaseLock(name) {
   try { await rm(join(kitDir(), name), { recursive: true, force: true }) } catch { /* ignore */ }
 }
 
+
+/** Plain-language hints for a failing monitor, per type. */
+function monitorHints(monitor, result) {
+  const type = monitor.type
+  if (type === 'http') {
+    return [
+      '先在浏览器或 curl 打开这个地址，确认返回码',
+      '检查证书是否过期（本面板「证书」卡片会显示剩余天数）',
+      '确认 nginx/应用本身在跑（「应用」页看服务状态）',
+      '如果是 127.0.0.1 地址，说明只有本机能访问，检查端口是否监听',
+    ]
+  }
+  if (type === 'port') {
+    return [
+      '确认对应服务在运行（systemctl status 服务名）',
+      '检查端口是否在监听（ss -ltnp | grep 端口号）',
+      '如果服务在跑但端口不通，看是不是只绑定了 127.0.0.1',
+      '云服务器还要确认安全组/防火墙放行了该端口',
+    ]
+  }
+  if (type === 'process') {
+    return [
+      '进程可能已退出或被杀，先看日志和 dmesg 有没有 OOM',
+      '确认启动命令和用户是否正确（有的进程只能以特定用户启动）',
+      '如果是 Java 进程，检查堆内存是否不足',
+    ]
+  }
+  if (type === 'service') {
+    return [
+      'systemctl status 看具体报错',
+      'journalctl -u 服务名 -n 50 看最近日志',
+      '常见原因：配置写错、端口被占用、依赖服务未启动',
+    ]
+  }
+  if (type === 'script') {
+    return [
+      '看脚本的退出码和输出（面板会显示最后一行输出）',
+      '确认解释器存在：python 需要 python3，js 需要 node',
+      '脚本里不要依赖交互式命令，非 0 退出即视为异常',
+    ]
+  }
+  return ['检查目标配置是否正确']
+}
+
+/** Targeted checks when a monitor fails, so the user has somewhere to look. */
+async function diagnoseMonitor(cfg, monitor) {
+  const type = monitor.type
+  const target = String(monitor.target || '')
+  const checks = []
+  const run = async (label, command, options = {}) => {
+    const result = await ssh(cfg, command, options.timeoutMs || 25_000)
+    const output = clip(`${result.stdout || ''}${cleanStderr(result.stderr)}`.trim(), 1200) || '(无输出)'
+    const ok = typeof options.judge === 'function' ? options.judge(output, result) : result.ok
+    checks.push({ label, ok, output })
+  }
+
+  if (type === 'port') {
+    const [host, port] = target.split(':')
+    await run('端口是否监听', `ss -ltnp 2>/dev/null | grep -E ':${Number(port) || port}\\b' || echo '没有进程监听该端口'`,
+      { judge: output => !/没有进程监听/.test(output) })
+    await run('本机连通性', `timeout 4 bash -c '</dev/tcp/${String(host).replace(/[^A-Za-z0-9.-]/g, '')}/${Number(port)}' 2>/dev/null && echo 可连接 || echo 连接失败`,
+      { judge: output => /可连接/.test(output) })
+    await run('防火墙状态', `systemctl is-active firewalld 2>/dev/null; iptables -S 2>/dev/null | head -15 || true`,
+      { judge: () => true })
+  } else if (type === 'process') {
+    await run('匹配的进程', `pgrep -af ${q(target)} || echo '没有匹配的进程'`,
+      { judge: output => !/没有匹配的进程/.test(output) })
+    await run('最近的核心报错', `dmesg 2>/dev/null | grep -iE 'oom|killed process' | tail -5 || echo '(无)'`,
+      { judge: output => /^\(无\)$/.test(output.trim()) })
+  } else if (type === 'service') {
+    const unit = target.replace(/[^A-Za-z0-9@._-]/g, '')
+    await run('服务状态', `systemctl status ${unit} --no-pager 2>&1 | head -20`,
+      { judge: output => /Active:\s*active/.test(output) })
+    await run('最近日志', `journalctl -u ${unit} -n 30 --no-pager 2>&1 | tail -30`,
+      { judge: () => true })
+  } else if (type === 'http') {
+    await run('HTTP 响应头', `curl -sS -I --max-time 10 ${q(target)} 2>&1 | head -20`,
+      { judge: output => /HTTP\/\d\.\d 2\d\d|HTTP\/\d\.\d 3\d\d/.test(output) })
+    await run('本机到目标', `curl -sS -o /dev/null -w 'code=%{http_code} time=%{time_total}s\\n' --max-time 10 ${q(target)} 2>&1`,
+      { judge: output => /code=(2|3)\d\d/.test(output) })
+    await run('监听端口', `nginx -T 2>/dev/null | grep -E 'listen|server_name' | head -10 || echo '(未检测到 nginx 配置)'`,
+      { judge: () => true })
+  } else {
+    await run('脚本解释器', `command -v bash; command -v python3; command -v node; true`)
+  }
+
+  return {
+    host: cfg.name,
+    id: monitor.id,
+    target,
+    type,
+    checks,
+    hints: monitorHints(monitor, { ok: false }),
+  }
+}
+
 export function apply(ctx) {
   hostCtx = ctx
   const tools = [
@@ -3202,7 +3307,7 @@ export function apply(ctx) {
         + 'process (command pattern), service (systemd unit).',
       parameters: {
         host: { type: 'string', description: 'host name from ops_hosts' },
-        action: { type: 'string', enum: ['list', 'add', 'remove', 'test'], description: 'defaults to list' },
+        action: { type: 'string', enum: ['list', 'add', 'remove', 'test', 'diagnose'], description: 'defaults to list' },
         type: { type: 'string', enum: ['http', 'port', 'process', 'service', 'script'], description: 'with action=add' },
         language: { type: 'string', enum: ['shell', 'python', 'js'], description: 'with type=script' },
         script: { type: 'string', description: 'with type=script: the script body' },
@@ -3225,7 +3330,12 @@ export function apply(ctx) {
           const monitor = list.find(item => item.id === args.id)
           if (!monitor) throw new Error('monitor not found')
           const result = await runMonitor(cfg, monitor)
-          return { host: cfg.name, id: monitor.id, result }
+          return { host: cfg.name, id: monitor.id, result, hints: result.ok ? [] : monitorHints(monitor, result) }
+        }
+        if (args.action === 'diagnose') {
+          const monitor = list.find(item => item.id === args.id)
+          if (!monitor) throw new Error('monitor not found')
+          return diagnoseMonitor(cfg, monitor)
         }
         const monitor = {
           id: `m${Date.now().toString(36)}`,

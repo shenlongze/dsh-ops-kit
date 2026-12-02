@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.8 — 2026-12-02
+
+- Monitor check now returns troubleshooting hints when it fails.
+- New `diagnose` action runs targeted checks (port listening, firewall, service
+  status, journal, HTTP headers, process match, OOM) and judges each result.
+- The panel opens a result dialog: green "healthy", or the failure detail with
+  hints and a one-click diagnosis.
+
 ## 0.3.7 — 2026-12-02
 
 - README badges (npm version, downloads, plugin market, license).
