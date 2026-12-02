@@ -107,6 +107,9 @@ window.__ModuleLoader__.load({
       fsRefresh: '刷新', fsDownload: '下载', fsNewFolder: '新建文件夹', fsRename: '重命名', fsDelete: '删除',
       fsName: '文件名', fsSize: '大小', fsType: '类型', fsMtime: '修改时间', fsPerm: '权限', fsOwner: '用户/用户组',
       fsEmpty: '这个目录是空的', fsRenamePrompt: '新名称', fsTree: '目录树',
+      fsChmod: '权限', fsCompress: '压缩', fsExtract: '解压', fsEdit: '编辑', fsSave: '保存', fsCancel: '取消',
+      fsChmodPrompt: '权限（例如 644，或 u+x）', fsArchivePrompt: '压缩包文件名', fsExtractTo: '解压到', fsBinary: '这是二进制文件，不能在面板里编辑',
+      fsSelectedCount: '已选', fsEditTitle: '编辑文件', fsBackupNote: '保存前会自动生成 .bak 备份',
       files: '文件', upload: '上传', newFolder: '新建文件夹', size: '大小', modified: '修改时间', open: '进入', download: '下载', del: '删除', folderName: '文件夹名', confirmDel: '删除这个路径？',
       ask: '问一下', diagnose: '智能诊断', diagnosing: '诊断中…', askPh: '例如：网站为什么打不开？',
       askPreset: ['网站为什么打不开？', '磁盘为什么满了？', '最近是不是有点慢？'], findings: '看到的情况', next: '建议动作', timeoutSec: '默认超时（秒）', scanSec: '扫描超时（秒）', actionSec: '操作超时（秒）'
@@ -197,6 +200,9 @@ window.__ModuleLoader__.load({
       fsRefresh: 'Refresh', fsDownload: 'Download', fsNewFolder: 'New folder', fsRename: 'Rename', fsDelete: 'Delete',
       fsName: 'Name', fsSize: 'Size', fsType: 'Type', fsMtime: 'Modified', fsPerm: 'Mode', fsOwner: 'Owner',
       fsEmpty: 'This directory is empty', fsRenamePrompt: 'New name', fsTree: 'Tree',
+      fsChmod: 'Mode', fsCompress: 'Compress', fsExtract: 'Extract', fsEdit: 'Edit', fsSave: 'Save', fsCancel: 'Cancel',
+      fsChmodPrompt: 'Mode (644, or u+x)', fsArchivePrompt: 'Archive name', fsExtractTo: 'Extract to', fsBinary: 'Binary file — not editable here',
+      fsSelectedCount: 'selected', fsEditTitle: 'Edit file', fsBackupNote: 'A .bak backup is written before saving',
       files: 'Files', upload: 'Upload', newFolder: 'New folder', size: 'Size', modified: 'Modified', open: 'Open', download: 'Download', del: 'Delete', folderName: 'Folder name', confirmDel: 'Delete this path?',
       ask: 'Ask', diagnose: 'Diagnose', diagnosing: 'Diagnosing…', askPh: 'e.g. why is the site down?',
       askPreset: ['Why is the site down?', 'Why is the disk full?', 'Is it slow lately?'], findings: 'What I see', next: 'Suggested actions', timeoutSec: 'Default timeout (s)', scanSec: 'Scan timeout (s)', actionSec: 'Action timeout (s)'
@@ -491,6 +497,8 @@ window.__ModuleLoader__.load({
       const [fsTree, setFsTree] = React.useState({})
       const [fsOpen, setFsOpen] = React.useState({})
       const [fsSel, setFsSel] = React.useState(null)
+      const [fsSelSet, setFsSelSet] = React.useState({})
+      const [fsEdit, setFsEdit] = React.useState(null)
       const [fsBusy, setFsBusy] = React.useState('')
       const [adding, setAdding] = React.useState(false)
 
@@ -658,6 +666,82 @@ window.__ModuleLoader__.load({
         })
         for (const item of chain) if (!fsTree[item]) void loadTree(item)
         void loadFiles(path)
+      }
+
+      const selectedPaths = () => Object.keys(fsSelSet)
+
+      const toggleSelect = (entry) => {
+        setFsSel(entry)
+        setFsSelSet(current => {
+          const next = { ...current }
+          if (next[entry.path]) delete next[entry.path]
+          else next[entry.path] = true
+          return next
+        })
+      }
+
+      const toggleSelectAll = () => {
+        const entries = fsEntries || []
+        const all = entries.length > 0 && entries.every(entry => fsSelSet[entry.path])
+        if (all) { setFsSelSet({}); return }
+        const next = {}
+        for (const entry of entries) next[entry.path] = true
+        setFsSelSet(next)
+      }
+
+      const fsChmod = async () => {
+        const paths = selectedPaths()
+        if (paths.length === 0) return
+        const mode = window.prompt(T.fsChmodPrompt, '644')
+        if (!mode) return
+        setFsBusy('chmod')
+        try {
+          await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'chmod', paths, mode }) }, timeoutFor('action'))
+          await loadFiles(fsPath)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const fsCompress = async () => {
+        const paths = selectedPaths()
+        if (paths.length === 0) return
+        const first = paths[0].split('/').filter(Boolean).pop() || 'archive'
+        const archive = window.prompt(T.fsArchivePrompt, `${fsPath === '/' ? '' : fsPath}/${first}.tar.gz`)
+        if (!archive) return
+        setFsBusy('compress')
+        try {
+          await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'compress', paths, archive, format: /\.zip$/i.test(archive) ? 'zip' : 'tar.gz' }) }, 300_000)
+          await loadFiles(fsPath)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const fsExtract = async () => {
+        const paths = selectedPaths()
+        if (paths.length !== 1) { setError(T.fsExtract); return }
+        setFsBusy('extract')
+        try {
+          await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'extract', path: paths[0], target: fsPath }) }, 300_000)
+          await loadFiles(fsPath)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const openEditor = async (entry) => {
+        setFsEdit({ path: entry.path, loading: true, content: '', binary: false })
+        try {
+          const data = await api(`file-text?host=${encodeURIComponent(cHost || hosts[0]?.name)}&path=${encodeURIComponent(entry.path)}`, {}, timeoutFor('action'))
+          setFsEdit({ path: entry.path, loading: false, content: data.content || '', binary: Boolean(data.binary), size: data.size })
+        } catch (e) { setFsEdit(null); setError(String(e.message || e)) }
+      }
+
+      const saveEditor = async () => {
+        if (!fsEdit) return
+        setFsBusy('save')
+        try {
+          await api('file-text', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, path: fsEdit.path, content: fsEdit.content }) }, timeoutFor('action'))
+          setNotice('已保存（原文件已备份）')
+          setTimeout(() => setNotice(''), 3000)
+          setFsEdit(null)
+          await loadFiles(fsPath)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
       }
 
       const fsRename = async () => {
@@ -1644,7 +1728,7 @@ const termKey = (event) => {
             h('div', { className: 'ops-fm-tree-h' }, T.fsTree),
             h('div', { className: 'ops-fm-tree-body' }, renderTreeNode('/', 0))),
           h('div', { className: 'ops-fm-main' },
-            h('div', { className: 'ops-chips' },
+            h('div', { className: 'ops-chips', style: { flexWrap: 'wrap' } },
               h('input', {
                 className: 'ops-input',
                 style: { flex: '1 1 240px' },
@@ -1657,13 +1741,19 @@ const termKey = (event) => {
                 h('input', { type: 'file', style: { display: 'none' }, onChange: event => { void uploadFile(event.target.files?.[0]); event.target.value = '' } })),
               h('button', { className: 'ops-btn ops-btn-sm', disabled: !fsSel || fsSel.dir, onClick: () => { if (fsSel) void downloadFile(fsSel.path, fsSel.name) } }, T.fsDownload),
               h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void fsMkdir() } }, T.fsNewFolder),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length === 0, onClick: () => { void fsChmod() } }, T.fsChmod),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length === 0 || fsBusy === 'compress', onClick: () => { void fsCompress() } }, T.fsCompress),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length !== 1 || fsBusy === 'extract', onClick: () => { void fsExtract() } }, T.fsExtract),
               h('button', { className: 'ops-btn ops-btn-sm', disabled: !fsSel, onClick: () => { void fsRename() } }, T.fsRename),
-              h('button', { className: 'ops-btn ops-btn-sm', disabled: !fsSel, onClick: () => { if (fsSel) void fsDelete(fsSel.path) } }, T.fsDelete)),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length === 0, onClick: () => { const paths = selectedPaths(); if (paths.length && window.confirm(`${T.confirmDel} ${paths.length} 项？`)) { void (async () => { setFsBusy('del'); try { await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'delete', paths, confirm: true }) }, timeoutFor('action')); setFsSelSet({}); setFsSel(null); await loadFiles(fsPath) } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') } })() } } }, T.fsDelete),
+              selectedPaths().length ? h('span', { className: 'ops-dim', style: { fontSize: '12px' } }, `${T.fsSelectedCount} ${selectedPaths().length}`) : null),
             h('div', { className: 'ops-fm-tablewrap' },
               !fsEntries || fsEntries.length === 0
                 ? h('p', { className: 'ops-empty' }, fsBusy === 'list' ? T.reading : T.fsEmpty)
                 : h('table', { className: 'ops-fm-table' },
                     h('thead', null, h('tr', null,
+                      h('th', { style: { width: '28px' } },
+                        h('input', { type: 'checkbox', checked: (fsEntries || []).length > 0 && (fsEntries || []).every(entry => fsSelSet[entry.path]), onChange: toggleSelectAll })),
                       h('th', null, T.fsName),
                       h('th', null, T.fsSize),
                       h('th', null, T.fsType),
@@ -1674,8 +1764,9 @@ const termKey = (event) => {
                       key: entry.path,
                       className: fsSel && fsSel.path === entry.path ? 'on' : '',
                       onClick: () => setFsSel(entry),
-                      onDoubleClick: () => { if (entry.dir) goPath(entry.path); else void downloadFile(entry.path, entry.name) },
+                      onDoubleClick: () => { if (entry.dir) goPath(entry.path); else void openEditor(entry) },
                     },
+                      h('td', null, h('input', { type: 'checkbox', checked: Boolean(fsSelSet[entry.path]), onChange: () => toggleSelect(entry), onClick: event => event.stopPropagation() })),
                       h('td', { className: 'ops-fm-name-cell' }, `${entry.dir ? '📁' : entry.link ? '🔗' : '📄'} ${entry.name}`),
                       h('td', null, sizeText(entry.size, entry.dir)),
                       h('td', null, entry.type || (entry.dir ? '文件夹' : '文件')),
@@ -2280,13 +2371,33 @@ const termKey = (event) => {
           h('div', { className: 'ops-chips', style: { marginTop: '14px', justifyContent: 'flex-end' } },
             h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setMonDialog(null) }, T.monClose)))) : null
 
+      const fsEditView = fsEdit ? h('div', { className: 'ops-modal-mask', onClick: () => setFsEdit(null) },
+        h('div', { className: 'ops-modal', style: { width: 'min(900px, 100%)' }, onClick: event => event.stopPropagation() },
+          h('div', { className: 'ops-modal-h' },
+            h('span', { className: 'ops-modal-title' }, `${T.fsEditTitle} · ${fsEdit.path.split('/').pop()}`),
+            h('button', { className: 'ops-modal-x', onClick: () => setFsEdit(null) }, '✕')),
+          h('div', { className: 'ops-dim', style: { fontSize: '12px', marginBottom: '8px' } }, `${fsEdit.path}${fsEdit.size ? ` · ${(fsEdit.size / 1024).toFixed(1)} KB` : ''} · ${T.fsBackupNote}`),
+          fsEdit.binary
+            ? h('p', { className: 'ops-warn' }, T.fsBinary)
+            : h('textarea', {
+                className: 'ops-input',
+                style: { minHeight: '55vh', width: '100%', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '12.5px', lineHeight: 1.5 },
+                value: fsEdit.loading ? T.loading : fsEdit.content,
+                onChange: event => setFsEdit(current => (current ? { ...current, content: event.target.value } : current)),
+                spellCheck: false,
+              }),
+          h('div', { className: 'ops-chips', style: { marginTop: '12px', justifyContent: 'flex-end' } },
+            h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setFsEdit(null) }, T.fsCancel),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: fsEdit.binary || fsEdit.loading || fsBusy === 'save', onClick: () => { void saveEditor() } }, fsBusy === 'save' ? T.reading : T.fsSave)))) : null
+
       return h('div', { className: 'ops-page' },
         h('style', null, CSS),
         header,
         nav,
         error ? h('p', { className: 'ops-err' }, error) : null,
         body,
-        monitorDialogView)
+        monitorDialogView,
+        fsEditView)
     }
 
     /** Keeps a render error visible instead of leaving an empty page. */

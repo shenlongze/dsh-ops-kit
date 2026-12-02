@@ -695,7 +695,7 @@ function createApiHandler({ connection } = {}) {
       if (route === 'fs' && method === 'POST') {
         const body = (await readBody(req)) || {}
         const cfg = pickHost(await loadHosts(), body.host)
-        sendJson(res, 200, await fsAction(cfg, String(body.action ?? ''), String(body.path ?? ''), body.confirm))
+        sendJson(res, 200, await fsAction(cfg, String(body.action ?? ''), String(body.path ?? ''), body.confirm, body))
         return
       }
 
@@ -994,6 +994,19 @@ function createApiHandler({ connection } = {}) {
         all.channels = body.id ? list.map(item => item.id === body.id ? { ...item, ...channel } : item) : [...list, channel]
         await saveChannels(all)
         sendJson(res, 200, { channels: all.channels })
+        return
+      }
+
+      if (route === 'file-text' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await readTextFile(cfg, url.searchParams.get('path') ?? ''))
+        return
+      }
+
+      if (route === 'file-text' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        sendJson(res, 200, await writeTextFile(cfg, String(body.path ?? ''), body.content))
         return
       }
 
@@ -1855,11 +1868,81 @@ async function uploadFile(cfg, path, base64, limitMb = 8) {
 }
 
 /** mkdir / delete inside a safe path. Delete needs confirm. */
-async function fsAction(cfg, action, path, confirm) {
+
+/** Read a text file for the editor (bounded, binary-safe). */
+async function readTextFile(cfg, path) {
   const target = fsSafePath(path)
+  const sizeResult = await ssh(cfg, `stat -c%s ${JSON.stringify(target)} 2>/dev/null || echo 0`, 10_000)
+  const size = Number(String(sizeResult.stdout || '0').trim()) || 0
+  if (size > 512 * 1024) throw new Error(`文件有 ${Math.round(size / 1024)} KB，超过 512 KB，面板不展开编辑`)
+  const result = await ssh(cfg, `base64 -w0 ${JSON.stringify(target)} 2>/dev/null || base64 ${JSON.stringify(target)} 2>/dev/null`, 25_000)
+  if (!result.ok) throw new Error(cleanStderr(result.stderr) || '无法读取文件')
+  const buffer = Buffer.from(String(result.stdout).replace(/\s+/g, ''), 'base64')
+  if (buffer.includes(0)) return { host: cfg.name, path: target, size, binary: true, content: '' }
+  return { host: cfg.name, path: target, size, binary: false, content: buffer.toString('utf8').slice(0, 400_000) }
+}
+
+/** Write a text file after backing the old one up. */
+async function writeTextFile(cfg, path, content) {
+  const target = fsSafePath(path)
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  const backup = `${target}.bak.${stamp}`
+  const encoded = Buffer.from(String(content ?? ''), 'utf8').toString('base64')
+  const command = [
+    `cp -a ${JSON.stringify(target)} ${JSON.stringify(backup)} 2>/dev/null || true`,
+    `printf %s ${JSON.stringify(encoded)} | base64 -d > ${JSON.stringify(target)}`,
+    `echo BACKUP ${backup}`,
+    `wc -c < ${JSON.stringify(target)}`,
+  ].join('\n')
+  const result = await ssh(cfg, command, 60_000)
+  return {
+    host: cfg.name,
+    path: target,
+    ok: result.ok,
+    backup,
+    bytes: Number(String(result.stdout || '').trim().split('\n').pop()) || null,
+    error: result.ok ? '' : cleanStderr(result.stderr),
+  }
+}
+
+async function fsAction(cfg, action, path, confirm, extra = {}) {
+  const primary = (Array.isArray(extra.paths) && extra.paths.length ? extra.paths[0] : path) || ''
+  const target = primary ? fsSafePath(primary) : ''
   if (action === 'mkdir') {
     const result = await ssh(cfg, `mkdir -p ${JSON.stringify(target)} && echo OK`, 20_000)
     return { host: cfg.name, action, path: target, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
+  }
+  if (action === 'chmod') {
+    const mode = String(extra.mode || '').trim()
+    if (!/^[0-7]{3,4}$/.test(mode) && !/^[ugoa]{1,3}[+-][rwxXst]{1,3}$/.test(mode)) {
+      throw new Error('权限格式应为 644 这样的数字，或 u+x 这样的符号')
+    }
+    const targets = (Array.isArray(extra.paths) && extra.paths.length ? extra.paths : [path]).map(item => fsSafePath(item))
+    const result = await ssh(cfg, targets.map(item => `chmod ${mode} ${JSON.stringify(item)}`).join(' && ') + ' && echo OK', 30_000)
+    return { host: cfg.name, action, paths: targets, mode, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
+  }
+  if (action === 'compress') {
+    const paths = (Array.isArray(extra.paths) ? extra.paths : [path]).map(item => fsSafePath(item))
+    if (paths.length === 0) throw new Error('先选中要压缩的文件')
+    const format = extra.format === 'zip' ? 'zip' : 'tar.gz'
+    const archive = fsSafePath(extra.archive || `${paths[0]}.tar.gz`)
+    const base = archive.replace(/\/[^/]+$/, '') || '/'
+    const names = paths.map(item => JSON.stringify(item.slice(item.lastIndexOf('/') + 1))).join(' ')
+    const command = format === 'zip'
+      ? `cd ${JSON.stringify(base)} && zip -qr ${JSON.stringify(archive.slice(archive.lastIndexOf('/') + 1))} ${names} && echo OK`
+      : `tar -czf ${JSON.stringify(archive)} -C ${JSON.stringify(paths[0].replace(/\/[^/]+$/, '') || '/')} ${names} && echo OK`
+    const result = await ssh(cfg, command, 300_000)
+    return { host: cfg.name, action, archive, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
+  }
+  if (action === 'extract') {
+    const archive = fsSafePath(path)
+    const target = fsSafePath(extra.target || archive.replace(/\/[^/]+$/, '') || '/')
+    const isZip = /\.zip$/i.test(archive)
+    const command = isZip
+      ? `mkdir -p ${JSON.stringify(target)} && unzip -o ${JSON.stringify(archive)} -d ${JSON.stringify(target)} 2>&1 | tail -3`
+      : `mkdir -p ${JSON.stringify(target)} && tar -xzf ${JSON.stringify(archive)} -C ${JSON.stringify(target)} 2>&1 | tail -3 && echo OK`
+    const result = await ssh(cfg, command, 300_000)
+    return { host: cfg.name, action, archive, target, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
   if (action === 'rename') {
     const to = fsSafePath(path)
@@ -1868,8 +1951,9 @@ async function fsAction(cfg, action, path, confirm) {
   }
   if (action === 'delete') {
     if (confirm !== true) throw new Error('deleting needs confirm=true')
-    const result = await ssh(cfg, `rm -rf ${JSON.stringify(target)} && echo OK`, 30_000)
-    return { host: cfg.name, action, path: target, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
+    const targets = (Array.isArray(extra.paths) && extra.paths.length ? extra.paths : [path]).map(item => fsSafePath(item))
+    const result = await ssh(cfg, targets.map(item => `rm -rf ${JSON.stringify(item)}`).join(' && ') + ' && echo OK', 120_000)
+    return { host: cfg.name, action, paths: targets, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
   throw new Error(`unknown action ${action}`)
 }
@@ -2071,6 +2155,8 @@ function terminalClose(id) {
   }
   return { ok: true }
 }
+
+export const __files = { readTextFile, writeTextFile, fsAction, listDir }
 
 export const __terminal = { openTerminal, terminalPoll, terminalInput, terminalResize, terminalClose }
 

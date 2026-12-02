@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- File manager: multi-select with bulk download / delete, chmod (numeric or
+  symbolic), compress (tar.gz/zip) and extract, and a text editor (512 KB cap,
+  `.bak.<ts>` before saving).
 - File manager rebuilt to match FinalShell: a directory tree on the left and a
   table on the right with name / size / type / modified / mode / owner, toolbar
   with refresh, upload, download, new folder, rename and delete, double-click to
