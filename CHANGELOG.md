@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Simple mode for non-technical users (设置 → 界面模式): one status card per host
+  with business-language rows (storage / data / services / uptime), three safe
+  actions (re-check, clear caches, restart web service), recent alerts with an
+  "知道了" acknowledgement, and no technical pages. Pro mode keeps everything.
+- Audit trail: every state-changing action (service start/stop/restart, backup,
+  restore, deploy, file delete/chmod/compress, cleanup, monitor changes) is
+  recorded in audit.json and shown in Settings; `ops_audit` tool.
+- Alerts can be acknowledged from the panel; the ack is written to the audit trail.
 - Logs: Java stack frames fold under their exception line ("▸ 3 行堆栈 展开"),
   with expand/collapse per group and expand-all in the header; frame detection
   works for journal-prefixed and logback lines.

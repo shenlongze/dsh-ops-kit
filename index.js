@@ -495,6 +495,7 @@ function createApiHandler({ connection } = {}) {
           if (typeof body.intervalMinutes === 'number') patch.intervalMinutes = Math.max(1, Math.min(Math.round(body.intervalMinutes), 1440))
           if (typeof body.diskWarnPercent === 'number') patch.diskWarnPercent = Math.max(50, Math.min(Math.round(body.diskWarnPercent), 99))
           if (typeof body.metricsMinutes === 'number') patch.metricsMinutes = Math.max(1, Math.min(Math.round(body.metricsMinutes), 60))
+          if (body.uiMode === 'simple' || body.uiMode === 'pro') patch.uiMode = body.uiMode
           if (typeof body.aiEnabled === 'boolean') patch.aiEnabled = body.aiEnabled
           if (typeof body.aiProvider === 'string') patch.aiProvider = body.aiProvider.slice(0, 80)
           if (typeof body.aiModel === 'string') patch.aiModel = body.aiModel.slice(0, 120)
@@ -550,7 +551,8 @@ function createApiHandler({ connection } = {}) {
           return
         }
         const cfg = pickHost(await loadHosts(), body.host)
-        sendJson(res, 200, await hostAction('service', cfg, String(body.service ?? ''), action))
+        const result = await audited(cfg, `服务 ${action}`, String(body.service ?? ''), () => hostAction('service', cfg, String(body.service ?? ''), action))
+        sendJson(res, 200, result)
         return
       }
 
@@ -610,7 +612,7 @@ function createApiHandler({ connection } = {}) {
         const body = (await readBody(req)) || {}
         if (body.confirm !== true) { sendJson(res, 400, { error: 'cleanup needs confirm=true' }); return }
         const cfg = pickHost(await loadHosts(), body.host)
-        sendJson(res, 200, await cleanupDisk(cfg))
+        sendJson(res, 200, await audited(cfg, '清理磁盘', 'journal/日志/缓存', () => cleanupDisk(cfg)))
         return
       }
 
@@ -699,7 +701,12 @@ function createApiHandler({ connection } = {}) {
       if (route === 'fs' && method === 'POST') {
         const body = (await readBody(req)) || {}
         const cfg = pickHost(await loadHosts(), body.host)
-        sendJson(res, 200, await fsAction(cfg, String(body.action ?? ''), String(body.path ?? ''), body.confirm, body))
+        const fsAct = String(body.action ?? '')
+        const fsDetail = Array.isArray(body.paths) && body.paths.length > 1
+          ? `${body.paths.length} 项（${String(body.paths[0]).split('/').pop()} 等）`
+          : String(body.path || (Array.isArray(body.paths) ? body.paths[0] : '') || '')
+        const result = await audited(cfg, `文件 ${fsAct}`, fsDetail, () => fsAction(cfg, fsAct, String(body.path ?? ''), body.confirm, body))
+        sendJson(res, 200, result)
         return
       }
 
@@ -795,8 +802,10 @@ function createApiHandler({ connection } = {}) {
         const all = await loadMonitors()
         const list = all[cfg.name] || []
         if (body.action === 'remove') {
+          const removed = list.find(item => item.id === body.id)
           all[cfg.name] = list.filter(item => item.id !== body.id)
           await saveMonitors(all)
+          await appendAudit({ host: cfg.name, action: '删除监控', detail: removed ? (removed.label || removed.target) : String(body.id ?? '') })
           sendJson(res, 200, { host: cfg.name, monitors: all[cfg.name] })
           return
         }
@@ -875,8 +884,12 @@ function createApiHandler({ connection } = {}) {
       if (route === 'backups' && method === 'POST') {
         const body = (await readBody(req)) || {}
         const cfg = pickHost(await loadHosts(), body.host)
-        if (body.action === 'restore') { sendJson(res, 200, await restoreBackup(cfg, body.id)); return }
+        if (body.action === 'restore') {
+          sendJson(res, 200, await audited(cfg, '恢复备份', String(body.id ?? ''), () => restoreBackup(cfg, body.id)))
+          return
+        }
         if (body.action === 'remove') {
+          await appendAudit({ host: cfg.name, action: '删除备份', detail: String(body.id ?? '') })
           const all = await loadJsonFile('backups.json', {})
           const list = all[cfg.name] || []
           const record = list.find(item => item.id === body.id)
@@ -886,7 +899,7 @@ function createApiHandler({ connection } = {}) {
           sendJson(res, 200, { host: cfg.name, backups: all[cfg.name] })
           return
         }
-        sendJson(res, 200, await runBackup(cfg, body))
+        sendJson(res, 200, await audited(cfg, '执行备份', `${body.type === 'mysql' ? (body.database || '全部数据库') : body.path || '/'}`, () => runBackup(cfg, body)))
         return
       }
 
@@ -964,7 +977,7 @@ function createApiHandler({ connection } = {}) {
         }
         const job = list.find(item => item.id === body.id) || body.job
         if (!job) { sendJson(res, 404, { error: '发布任务不存在' }); return }
-        sendJson(res, 200, await runDeploy(cfg, job))
+        sendJson(res, 200, await audited(cfg, '执行发布', job.name || job.dir, () => runDeploy(cfg, job)))
         return
       }
 
@@ -1143,6 +1156,37 @@ function createApiHandler({ connection } = {}) {
         return
       }
 
+      if (route === 'audit' && method === 'GET') {
+        const all = await loadAudit()
+        const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit')) || 50, 200))
+        sendJson(res, 200, { entries: all.entries.slice(0, limit) })
+        return
+      }
+
+      if (route === 'alerts' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const all = await loadAlerts()
+        const target = all.find(entry => entry.at === body.at && entry.message === body.message)
+        if (target) {
+          target.acked = true
+          target.ackedAt = new Date().toISOString()
+          await mkdir(kitDir(), { recursive: true })
+          await writeFile(alertsFile(), JSON.stringify({ entries: all }, null, 2) + '\n', 'utf8')
+          await appendAudit({ host: target.host, action: '告警知悉', detail: target.message })
+        }
+        sendJson(res, 200, { ok: Boolean(target) })
+        return
+      }
+
+      if (route === 'info' && method === 'GET') {
+        let version = '0.0.0'
+        try {
+          version = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8')).version
+        } catch { /* keep fallback */ }
+        sendJson(res, 200, { name: 'dsh-ops-kit', version, hosts: (await loadHosts()).hosts.length })
+        return
+      }
+
       sendJson(res, 404, { error: 'not found' })
     } catch (error) {
       sendJson(res, 500, { error: error?.message ?? String(error) })
@@ -1164,6 +1208,7 @@ const DEFAULT_CONFIG = {
   aiEnabled: true,
   aiProvider: '',
   aiModel: '',
+  uiMode: 'pro',
 }
 const ALERT_LIMIT = 200
 
@@ -2592,6 +2637,46 @@ async function servicesFor(host) {
   })
 }
 
+
+/* ---------- audit trail: who did what, when, and whether it worked ---------- */
+
+function auditFile() { return join(kitDir(), 'audit.json') }
+
+async function loadAudit() {
+  const data = await loadJsonFile('audit.json', { entries: [] })
+  return Array.isArray(data.entries) ? data : { entries: [] }
+}
+
+/** Record one state-changing action (kept to the newest 500). */
+async function appendAudit(entry) {
+  const all = await loadAudit()
+  all.entries = [{
+    at: new Date().toISOString(),
+    host: entry.host || '',
+    action: entry.action || '',
+    detail: String(entry.detail || '').slice(0, 200),
+    ok: entry.ok !== false,
+    source: entry.source || 'panel',
+  }, ...all.entries].slice(0, 500)
+  await saveJsonFile('audit.json', all)
+  return all.entries[0]
+}
+
+/**
+ * Wrap an async action so its result lands in the audit trail without
+ * touching the caller's error handling.
+ */
+async function audited(cfg, action, detail, fn, source = 'panel') {
+  try {
+    const result = await fn()
+    await appendAudit({ host: cfg?.name, action, detail, ok: result?.ok !== false, source })
+    return result
+  } catch (error) {
+    await appendAudit({ host: cfg?.name, action, detail, ok: false, source })
+    throw error
+  }
+}
+
 export const __monitors = { runMonitor, runMonitorPass }
 
 export const __files = { readTextFile, writeTextFile, fsAction, listDir, uploadStatus, uploadChunk, uploadFinish, downloadChunk }
@@ -3706,6 +3791,7 @@ export function apply(ctx) {
         aiEnabled: { type: 'boolean', description: 'turn the AI assistant on or off' },
         aiProvider: { type: 'string', description: 'provider id for the ops AI; empty means the DSH default model' },
         aiModel: { type: 'string', description: 'model id for the ops AI; empty means the DSH default model' },
+        uiMode: { type: 'string', enum: ['simple', 'pro'], description: 'panel mode: simple hides technical pages (for non-technical users)' },
       },
       async execute(args = {}) {
         const patch = {}
@@ -3716,6 +3802,7 @@ export function apply(ctx) {
         if (typeof args.timeoutSec === 'number') patch.timeoutSec = Math.max(5, Math.min(Math.round(args.timeoutSec), 300))
         if (typeof args.scanSec === 'number') patch.scanSec = Math.max(10, Math.min(Math.round(args.scanSec), 600))
         if (typeof args.actionSec === 'number') patch.actionSec = Math.max(10, Math.min(Math.round(args.actionSec), 600))
+        if (args.uiMode === 'simple' || args.uiMode === 'pro') patch.uiMode = args.uiMode
         if (typeof args.aiEnabled === 'boolean') patch.aiEnabled = args.aiEnabled
         if (typeof args.aiProvider === 'string') patch.aiProvider = args.aiProvider.slice(0, 80)
         if (typeof args.aiModel === 'string') patch.aiModel = args.aiModel.slice(0, 120)
@@ -3862,6 +3949,16 @@ export function apply(ctx) {
         if (args.action === 'diff') return fileDiff(cfg, path, String(args.backup ?? ''))
         if (args.action === 'restore') return fileRestore(cfg, path, String(args.backup ?? ''))
         return { host: cfg.name, backups: await fileHistory(cfg, path) }
+      },
+    }),
+
+    asTool({
+      name: 'ops_audit',
+      description: 'Recent state-changing actions on the servers (restart, backup, restore, deploy, file delete/chmod, monitor changes), newest first.',
+      parameters: { limit: { type: 'number', description: 'how many entries; defaults to 50' } },
+      async execute(args = {}) {
+        const all = await loadAudit()
+        return { entries: all.entries.slice(0, Math.max(1, Math.min(Number(args.limit) || 50, 200))) }
       },
     }),
 

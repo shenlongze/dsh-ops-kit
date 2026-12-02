@@ -30,6 +30,17 @@ window.__ModuleLoader__.load({
       cpu: 'CPU', mem: '内存', disk: '磁盘', load: '负载',
       check: '体检', remove: '移除', noHosts: '还没有服务器，先点「添加服务器」。',
       onboardTitle: '接入第一台服务器', onboardAdd: '添加服务器',
+      uiMode: '界面模式', modeSimple: '简单模式（给非技术同事）', modePro: '专业模式（全部功能）',
+      modeHint: '简单模式只看状态和三个自救按钮，隐藏监控图表、日志、终端、文件等技术页面。',
+      simpleSub: '这里只看状态；出问题会提示你，需要技术细节再切到专业模式。',
+      simpleOk: '运行正常', simpleWarn: '需要留意', simpleBad: '出问题了',
+      simpleStorage: '存储空间', storageFull: '已满', storageLow: '即将满', storageOk: '充足',
+      simpleService: '业务服务', serviceOkText: '正常', serviceBadText: '有异常', serviceNone: '未配置监控',
+      simpleUptime: '稳定运行', simpleChecked: '最近检查',
+      simpleActions: '我能做的', actionRecheck: '重新检查', actionClean: '清理缓存', actionRestartWeb: '重启网站服务',
+      actionRestartHint: '会短暂中断网站访问约 5 秒',
+      recentAlerts: '最近提醒', alertAck: '知道了', acked: '已知悉', noAlerts: '没有新的提醒', simpleWeb: '网站', simpleData: '数据存储',
+      auditTitle: '操作记录', auditEmpty: '还没有操作记录',
       onboardSteps: [
         '① 在「设置」里填服务器 IP、SSH 用户（一般是 root）',
         '② 用密码或密钥登录——本机已有密钥的话通常自动可用',
@@ -651,6 +662,11 @@ window.__ModuleLoader__.load({
       const [monDialog, setMonDialog] = React.useState(null)
       const [templates, setTemplates] = React.useState([])
       const [services, setServices] = React.useState([])
+      const [uiMode, setUiMode] = React.useState('pro')
+      const [alerts, setAlerts] = React.useState([])
+      const [audit, setAudit] = React.useState([])
+      const [info, setInfo] = React.useState(null)
+      const [simpleMonitors, setSimpleMonitors] = React.useState({})
       const [maintenanceUntil, setMaintenanceUntil] = React.useState(null)
       const [p2Busy, setP2Busy] = React.useState('')
       const [templateId, setTemplateId] = React.useState('')
@@ -692,6 +708,7 @@ window.__ModuleLoader__.load({
           const conf = await api('config')
           if (conf.config) {
             setConfig(conf.config)
+            setUiMode(conf.config.uiMode === 'simple' ? 'simple' : 'pro')
             setQuickText((conf.config.quickCommands || []).join('\n'))
           }
           setError('')
@@ -1133,10 +1150,31 @@ window.__ModuleLoader__.load({
       }, [detailHost, detailTab, mHost, mHours, hosts])
 
       React.useEffect(() => {
+        if (uiMode !== 'simple' || tab !== 0) return
+        void (async () => {
+          try {
+            const [alertData, auditData, infoData] = await Promise.all([
+              api('alerts?limit=6', {}, 20_000).catch(() => ({ entries: [] })),
+              api('audit?limit=6', {}, 20_000).catch(() => ({ entries: [] })),
+              api('info', {}, 15_000).catch(() => null),
+            ])
+            setAlerts(alertData.entries || [])
+            setAudit(auditData.entries || [])
+            if (infoData) setInfo(infoData)
+            const pairs = await Promise.all(hosts.map(async host => {
+              try { const data = await api(`monitors?host=${encodeURIComponent(host.name)}`, {}, 25_000); return [host.name, data.monitors || []] } catch { return [host.name, []] }
+            }))
+            setSimpleMonitors(Object.fromEntries(pairs))
+          } catch { /* keep empty */ }
+        })()
+      }, [uiMode, tab, hosts])
+
+      React.useEffect(() => {
         if (tab !== 2 || detailHost) return
         void (async () => {
           try { setAiModels(await api('ai-models', {}, 15_000)) } catch { /* optional */ }
           void loadChannels()
+          void api('audit?limit=20', {}, 20_000).then(data => setAudit(data.entries || [])).catch(() => {})
         })()
       }, [tab, detailHost])
 
@@ -1228,6 +1266,7 @@ window.__ModuleLoader__.load({
             aiEnabled: aiModels.aiEnabled !== false,
             aiProvider: aiModels.aiProvider || '',
             aiModel: aiModels.aiModel || '',
+            uiMode,
           }
           const data = await api('config', { method: 'POST', body: JSON.stringify(payload) })
           if (data.config) setConfig(data.config)
@@ -1429,9 +1468,97 @@ window.__ModuleLoader__.load({
           ...(T.onboardSteps || []).map((step, index) => h('div', { key: index, style: { fontSize: '13px', lineHeight: 1.9 } }, step)),
           h('p', { className: 'ops-sub', style: { margin: '8px 0 0' } }, T.onboardNote)))
 
+      const ackAlert = async (alert) => {
+        try {
+          await api('alerts', { method: 'POST', body: JSON.stringify({ at: alert.at, message: alert.message }) }, 15_000)
+          setAlerts(current => current.map(item => (item.at === alert.at && item.message === alert.message ? { ...item, acked: true } : item)))
+        } catch (e) { setError(String(e.message || e)) }
+      }
+
+      const simpleHostState = (host) => {
+        const list = simpleMonitors[host.name] || []
+        const failing = list.filter(item => item.lastOk === false)
+        const samples = overview[host.name] || []
+        const sample = samples[samples.length - 1] || null
+        const disk = Number(sample?.disk ?? 0)
+        let level = 'ok'
+        if (failing.length > 0 || disk >= 95) level = 'bad'
+        else if (disk >= 85) level = 'warn'
+        return { list, failing, sample, disk, level }
+      }
+
+      const simpleCards = hosts.map(host => {
+        const state = simpleHostState(host)
+        const storage = state.disk >= 95 ? T.storageFull : state.disk >= 85 ? T.storageLow : T.storageOk
+        const uptime = state.sample?.uptimeSec ? `${Math.floor(state.sample.uptimeSec / 86400)} 天 ${Math.floor((state.sample.uptimeSec % 86400) / 3600)} 小时` : '—'
+        const running = state.list.filter(item => item.type === 'service')
+        const webMonitor = running.find(item => /nginx|httpd|apache/i.test(`${item.label} ${item.target}`))
+        const webChecks = state.list.filter(item => item.type === 'http')
+        const dataChecks = state.list.filter(item => item.type === 'port' && /mysql|redis|3306|6379|数据库/i.test(`${item.label} ${item.target}`))
+        const otherChecks = state.list.filter(item => !webChecks.includes(item) && !dataChecks.includes(item))
+        const otherFailing = otherChecks.filter(item => item.lastOk === false)
+        const serviceText = otherChecks.length === 0 ? (state.list.length ? '—' : T.serviceNone)
+          : otherFailing.length ? `${otherFailing.length} 项${T.serviceBadText}` : T.serviceOkText
+        return h('div', { key: host.name, className: 'ops-card' },
+          h('div', { className: 'ops-card-h' },
+            h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+              h('i', { className: 'ops-dot ' + (state.level === 'ok' ? 'ok' : state.level === 'warn' ? 'warn' : 'bad') }),
+              h('span', { style: { fontSize: '15px', fontWeight: 600 } }, host.alias || host.name)),
+            h('span', {
+              className: state.level === 'ok' ? 'ops-ok' : state.level === 'warn' ? 'ops-warn' : 'ops-bad',
+              style: { fontSize: '13px', fontWeight: 600 },
+            }, state.level === 'ok' ? T.simpleOk : state.level === 'warn' ? T.simpleWarn : T.simpleBad)),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleStorage), h('span', null, storage)),
+            webChecks.length
+              ? h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleWeb), h('span', null,
+                  webChecks.every(item => item.lastOk !== false) ? T.serviceOkText : `${webChecks.filter(item => item.lastOk === false).length} 项${T.serviceBadText}`))
+              : null,
+            dataChecks.length
+              ? h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleData), h('span', null,
+                  dataChecks.every(item => item.lastOk !== false) ? T.serviceOkText : `${dataChecks.filter(item => item.lastOk === false).length} 项${T.serviceBadText}`))
+              : null,
+            h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleService), h('span', null, serviceText)),
+            h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleUptime), h('span', null, uptime)),
+            state.failing.length
+              ? h('div', { style: { marginTop: '6px' } }, ...state.failing.slice(0, 3).map(item => h('div', { key: item.id, className: 'ops-log-err', style: { fontSize: '12.5px' } }, `· ${item.label || item.target}：${item.last?.detail || '异常'}`)))
+              : null,
+            h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void loadBase(); setTab(0) } }, T.actionRecheck),
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void cleanupHost(host.name) } }, T.actionClean),
+              webMonitor
+                ? h('button', {
+                    className: 'ops-btn ops-btn-sm',
+                    title: T.actionRestartHint,
+                    onClick: () => { void (async () => { if (!window.confirm(`${T.actionRestartWeb}？\n${T.actionRestartHint}`)) return; try { await api('service', { method: 'POST', body: JSON.stringify({ host: host.name, service: webMonitor.target, action: 'restart', confirm: true }) }, timeoutFor('action')); setNotice(T.actionRestartWeb + ' ✓'); setTimeout(() => setNotice(''), 3000) } catch (e) { setError(String(e.message || e)) } })() },
+                  }, T.actionRestartWeb)
+                : null)))
+      })
+
+      const simpleAlerts = h('div', { className: 'ops-card' },
+        h('div', { className: 'ops-card-h' }, h('span', null, T.recentAlerts)),
+        h('div', { className: 'ops-card-b' },
+          alerts.length === 0
+            ? h('p', { className: 'ops-empty' }, T.noAlerts)
+            : h('div', null, ...alerts.map((alert, index) => h('div', { key: index, className: 'ops-row', style: { gridTemplateColumns: '1fr auto' } },
+                h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px', opacity: alert.acked ? 0.5 : 1 } },
+                  h('i', { className: 'ops-dot ' + (alert.level === 'critical' ? 'bad' : alert.level === 'warning' ? 'warn' : '') }),
+                  h('span', null, alert.message),
+                  h('span', { className: 'ops-dim', style: { fontSize: '11px' } }, fmt(alert.at))),
+                alert.acked
+                  ? h('span', { className: 'ops-chip' }, T.acked)
+                  : h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void ackAlert(alert) } }, T.alertAck))))))
+
+      const simpleView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        info ? h('div', { className: 'ops-chips' },
+          h('span', { className: 'ops-chip' }, `v${info.version}`),
+          h('span', { className: 'ops-dim' }, `${hosts.length} 台服务器`)) : null,
+        ...simpleCards,
+        simpleAlerts)
+
       const overviewView = hosts.length === 0
         ? onboardingView
-        : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        : uiMode === 'simple' ? simpleView : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
             diagView,
             summaryStrip,
             h('div', { className: 'ops-cards' }, ...hosts.map(hostCard)))
@@ -2542,6 +2669,14 @@ const termKey = (event) => {
 
       const settingsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.uiMode),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.save)),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('button', { className: `ops-tab${uiMode === 'simple' ? ' on' : ''}`, onClick: () => setUiMode('simple') }, T.modeSimple),
+              h('button', { className: `ops-tab${uiMode === 'pro' ? ' on' : ''}`, onClick: () => setUiMode('pro') }, T.modePro)),
+            h('p', { className: 'ops-sub', style: { margin: 0 } }, T.modeHint))),
+        h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.patrol), notice ? h('span', { className: 'ops-ok' }, notice) : null),
           h('div', { className: 'ops-card-b' },
             h('div', { className: 'ops-chips' },
@@ -2618,6 +2753,15 @@ const termKey = (event) => {
               }, (T.channelLevels || [])[index])),
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: chBusy === 'add', onClick: () => { void saveChannel() } }, chBusy === 'add' ? T.reading : T.channelAdd)),
             h('p', { className: 'ops-sub', style: { margin: '8px 0 0' } }, T.channelHint))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.auditTitle)),
+          h('div', { className: 'ops-card-b' },
+            audit.length === 0
+              ? h('p', { className: 'ops-empty' }, T.auditEmpty)
+              : h('div', null, ...audit.map((entry, index) => h('div', { key: index, className: 'ops-row', style: { gridTemplateColumns: 'auto 1fr auto' } },
+                  h('span', { className: 'ops-dim', style: { fontSize: '11px' } }, fmt(entry.at)),
+                  h('span', null, `${entry.host ? entry.host + ' · ' : ''}${entry.action}${entry.detail ? '：' + entry.detail : ''}`),
+                  h('span', { className: entry.ok ? 'ops-ok' : 'ops-bad', style: { fontSize: '11px' } }, entry.ok ? '成功' : '失败')))))),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.quickEdit),
             h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.quickSave)),
@@ -2985,7 +3129,7 @@ const termKey = (event) => {
       const header = h('div', { className: 'ops-top' },
         h('div', null,
           h('h1', { className: 'ops-title' }, detailHost ? (hosts.find(item => item.name === detailHost)?.alias || detailHost) : T.title),
-          h('p', { className: 'ops-sub' }, detailHost ? '这台服务器的全部信息' : T.sub)),
+          h('p', { className: 'ops-sub' }, detailHost ? '这台服务器的全部信息' : (uiMode === 'simple' ? T.simpleSub : T.sub))),
         h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } },
           busy ? h('span', { className: 'ops-dim' }, '⏳ ' + (busy === 'scan' ? T.rescanning : T.loading)) : null,
           detailHost
