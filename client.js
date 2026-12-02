@@ -162,6 +162,7 @@ window.__ModuleLoader__.load({
       cleanSelectAll: '全选', cleanClear: '清空', cleanBackup: '备份选中', cleanBackupDone: '已备份到服务器', cleanDownloadBackup: '下载备份',
       cleanDownloading: '下载中', cleanEta: '剩余约', cleanNothingSelected: '没有选中任何内容',
       loadingPreview: '读取中…', backingUp: '备份中…', loadingList: '加载中…', saved: '已保存',
+      ovPreview: '正在读取日志占用和可清理内容…', ovBackup: '正在把选中的日志打包备份…', ovClean: '正在清理选中的日志…',
       cleanColSource: '谁产生的', cleanColFile: '文件', cleanColSize: '大小', cleanColAge: '最后修改', cleanColOwner: '属主',
       cleanWillFree: '预计释放', cleanConfirm: '确认清理', cleanCancel: '取消', cleanImpact: '只删除超过保留期的历史日志；正在写的日志、业务数据、数据库、配置都不动。',
       cleanNothing: '没有需要清理的日志（都在保留期内）', cleanSource: '来源', cleanTimeRange: '时间范围',
@@ -286,6 +287,7 @@ window.__ModuleLoader__.load({
       cleanSelectAll: 'Select all', cleanClear: 'Clear', cleanBackup: 'Back up selected', cleanBackupDone: 'Backed up on the server', cleanDownloadBackup: 'Download backup',
       cleanDownloading: 'Downloading', cleanEta: 'about', cleanNothingSelected: 'Nothing selected',
       loadingPreview: 'Loading…', backingUp: 'Backing up…', loadingList: 'Loading…', saved: 'Saved',
+      ovPreview: 'Reading log usage and what can be cleaned…', ovBackup: 'Packing the selected logs…', ovClean: 'Cleaning the selected logs…',
       cleanColSource: 'Produced by', cleanColFile: 'File', cleanColSize: 'Size', cleanColAge: 'Modified', cleanColOwner: 'Owner',
       cleanWillFree: 'Frees about', cleanConfirm: 'Clean now', cleanCancel: 'Cancel', cleanImpact: 'Only logs older than the retention window are removed. Live logs, business data, databases and config are untouched.',
       cleanNothing: 'Nothing to clean — everything is inside the retention window', cleanSource: 'Source', cleanTimeRange: 'Range',
@@ -333,6 +335,9 @@ window.__ModuleLoader__.load({
 .ops-dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-dot.ok{background:var(--dsw-alias-success,#4ac97e)}
 .ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow-y:auto;overflow-x:hidden;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.ops-busy{text-align:center;padding:26px 18px}
+.ops-spinner{width:26px;height:26px;margin:0 auto;border-radius:50%;border:3px solid var(--dsw-alias-border,#3a3f45);border-top-color:var(--dsw-alias-accent,#4c8dff);animation:ops-spin .8s linear infinite}
+@keyframes ops-spin{to{transform:rotate(360deg)}}
 .ops-log-fold{margin:2px 0 4px 10px;border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
 .ops-log-fold:hover{color:var(--dsw-alias-accent,#4c8dff)}
 .ops-log-frames{border-left:2px solid var(--dsw-alias-border,#3a3f45);margin:2px 0 6px 12px;padding-left:10px;opacity:.8}
@@ -385,6 +390,9 @@ window.__ModuleLoader__.load({
 .ops-progress{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
 .ops-progress i{display:block;height:100%;background:var(--dsw-alias-accent,#4c8dff);transition:width .2s}
 .ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow-y:auto;overflow-x:hidden;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.ops-busy{text-align:center;padding:26px 18px}
+.ops-spinner{width:26px;height:26px;margin:0 auto;border-radius:50%;border:3px solid var(--dsw-alias-border,#3a3f45);border-top-color:var(--dsw-alias-accent,#4c8dff);animation:ops-spin .8s linear infinite}
+@keyframes ops-spin{to{transform:rotate(360deg)}}
 .ops-log-fold{margin:2px 0 4px 10px;border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
 .ops-log-fold:hover{color:var(--dsw-alias-accent,#4c8dff)}
 .ops-log-frames{border-left:2px solid var(--dsw-alias-border,#3a3f45);margin:2px 0 6px 12px;padding-left:10px;opacity:.8}
@@ -676,7 +684,7 @@ window.__ModuleLoader__.load({
       const [cleanPreview, setCleanPreview] = React.useState(null)
       const [loadingMap, setLoadingMap] = React.useState({})
       const markLoading = (key, value) => setLoadingMap(current => ({ ...current, [key]: value }))
-      const [cleanBusy, setCleanBusy] = React.useState(false)
+      const [cleanBusyHost, setCleanBusyHost] = React.useState('')
       const [cleanSel, setCleanSel] = React.useState({ journal: true, paths: {} })
       const [cleanBackupFile, setCleanBackupFile] = React.useState(null)
       const [backupBusy, setBackupBusy] = React.useState(false)
@@ -1721,7 +1729,7 @@ window.__ModuleLoader__.load({
               : null,
             h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: simpleCtx[host.name]?.phase === 'checking', onClick: () => { void recheckHost(host) } }, simpleCtx[host.name]?.phase === 'checking' ? T.checkingNow : T.actionRecheck),
-              h('button', { className: 'ops-btn ops-btn-sm', disabled: cleanBusy, onClick: () => { void openCleanPreview(host.name) } }, cleanBusy ? T.loadingPreview : T.actionClean),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: cleanBusyHost === host.name || backupBusy || cleanRunBusy, onClick: () => { void openCleanPreview(host.name) } }, T.actionClean),
               webMonitor
                 ? h('button', { className: 'ops-btn ops-btn-sm', title: T.actionRestartHint, onClick: () => { void restartWebFor(host, webMonitor) } }, T.actionRestartWeb)
                 : null,
@@ -2084,7 +2092,8 @@ window.__ModuleLoader__.load({
       }
 
       const openCleanPreview = async (host) => {
-        setCleanBusy(true)
+        const target = host || cHost || hosts[0]?.name || ''
+        setCleanBusyHost(target)
         try {
           const data = await api(`cleanup-preview?host=${encodeURIComponent(host || cHost || hosts[0]?.name)}`, {}, 90_000)
           const paths = {}
@@ -2092,7 +2101,7 @@ window.__ModuleLoader__.load({
           setCleanSel({ journal: (data.journal?.freedMb ?? 0) > 0, paths })
           setCleanBackupFile(null)
           setCleanPreview(data)
-        } catch (e) { setError(String(e.message || e)) } finally { setCleanBusy(false) }
+        } catch (e) { setError(String(e.message || e)) } finally { setCleanBusyHost('') }
       }
 
       const selectedLogPaths = () => Object.keys(cleanSel.paths).filter(path => cleanSel.paths[path])
@@ -2156,7 +2165,7 @@ window.__ModuleLoader__.load({
             logUsageData?.disk !== null && logUsageData?.disk !== undefined ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, `磁盘 ${logUsageData.disk}%`) : null),
           h('span', { className: 'ops-chips' },
             h('button', { className: 'ops-btn ops-btn-sm', disabled: logPolicyBusy, onClick: () => { void loadLogUsage() } }, T.fsRefresh),
-            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: cleanBusy, onClick: () => { void openCleanPreview(cHost) } }, cleanBusy ? T.loadingPreview : T.logCleanNow))),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: Boolean(cleanBusyHost) || backupBusy || cleanRunBusy, onClick: () => { void openCleanPreview(cHost) } }, T.logCleanNow))),
         h('div', { className: 'ops-card-b' },
           logUsageData
             ? h('div', null,
@@ -3565,6 +3574,14 @@ const termKey = (event) => {
           + (cleanPreview.files || []).filter(file => cleanSel.paths[file.path]).reduce((sum, file) => sum + (file.sizeMb || 0), 0)
         : 0
 
+      const busyMessage = cleanBusyHost ? T.ovPreview : backupBusy ? T.ovBackup : cleanRunBusy ? T.ovClean : ''
+      const busyOverlay = busyMessage
+        ? h('div', { className: 'ops-modal-mask' },
+            h('div', { className: 'ops-modal ops-busy', style: { width: 'min(340px, 100%)' } },
+              h('div', { className: 'ops-spinner' }),
+              h('div', { style: { marginTop: '12px', fontSize: '13px' } }, busyMessage)))
+        : null
+
       const cleanPreviewView = cleanPreview ? h('div', { className: 'ops-modal-mask', onClick: () => setCleanPreview(null) },
         h('div', { className: 'ops-modal', style: { width: 'min(900px, 100%)' }, onClick: event => event.stopPropagation() },
           h('div', { className: 'ops-modal-h' },
@@ -3635,7 +3652,8 @@ const termKey = (event) => {
         monitorDialogView,
         fsEditView,
         fsPreviewView,
-        cleanPreviewView)
+        cleanPreviewView,
+        busyOverlay)
     }
 
     /** Keeps a render error visible instead of leaving an empty page. */
