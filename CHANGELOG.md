@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Simple mode closure: each failing row now carries a plain-language suggestion
+  ("网站服务异常，可以先尝试重启网站服务") with the matching button; restart runs
+  → re-checks the monitor automatically → shows 已恢复 / 仍然异常; every failing
+  card offers "把情况发给开发" which copies a ready-to-paste report (host, symptom,
+  time, version, recent alerts). Unreachable hosts are explained as a network
+  problem rather than a business outage, and the card shows when it was last checked.
 - Simple mode for non-technical users (设置 → 界面模式): one status card per host
   with business-language rows (storage / data / services / uptime), three safe
   actions (re-check, clear caches, restart web service), recent alerts with an

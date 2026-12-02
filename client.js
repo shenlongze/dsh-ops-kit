@@ -33,6 +33,12 @@ window.__ModuleLoader__.load({
       uiMode: '界面模式', modeSimple: '简单模式（给非技术同事）', modePro: '专业模式（全部功能）',
       modeHint: '简单模式只看状态和三个自救按钮，隐藏监控图表、日志、终端、文件等技术页面。',
       simpleSub: '这里只看状态；出问题会提示你，需要技术细节再切到专业模式。',
+      simpleReport: '把情况发给开发', reportCopied: '已复制，粘贴发给开发即可',
+      restarting: '正在重启网站服务…', checking: '已重启，正在检查…', recovered: '已恢复 ✅', stillBad: '仍然异常，建议联系开发',
+      checkingNow: '正在检查…',
+      unreachable: '暂时联系不上这台服务器（可能是网络问题），业务状态未知',
+      lastChecked: '最近检查', minutesAgo: '分钟前', justNow: '刚刚',
+      suggestion: '建议', contactDev: '联系开发', recheckOne: '重新检查这一项', cleanNow: '先清理缓存',
       simpleOk: '运行正常', simpleWarn: '需要留意', simpleBad: '出问题了',
       simpleStorage: '存储空间', storageFull: '已满', storageLow: '即将满', storageOk: '充足',
       simpleService: '业务服务', serviceOkText: '正常', serviceBadText: '有异常', serviceNone: '未配置监控',
@@ -667,6 +673,8 @@ window.__ModuleLoader__.load({
       const [audit, setAudit] = React.useState([])
       const [info, setInfo] = React.useState(null)
       const [simpleMonitors, setSimpleMonitors] = React.useState({})
+      const [simpleCtx, setSimpleCtx] = React.useState({})
+      const [simpleNotice, setSimpleNotice] = React.useState('')
       const [maintenanceUntil, setMaintenanceUntil] = React.useState(null)
       const [p2Busy, setP2Busy] = React.useState('')
       const [templateId, setTemplateId] = React.useState('')
@@ -1481,24 +1489,101 @@ window.__ModuleLoader__.load({
         const samples = overview[host.name] || []
         const sample = samples[samples.length - 1] || null
         const disk = Number(sample?.disk ?? 0)
+        const unreachable = list.some(item => item.suppressed === true || /主机不可达/.test(item.last?.detail || ''))
+        const lastAt = list.reduce((latest, item) => {
+          const at = new Date(item.last?.at || 0).getTime()
+          return at > latest ? at : latest
+        }, 0)
         let level = 'ok'
+        if (unreachable) level = 'bad'
         if (failing.length > 0 || disk >= 95) level = 'bad'
         else if (disk >= 85) level = 'warn'
-        return { list, failing, sample, disk, level }
+        return { list, failing, sample, disk, level, unreachable, lastAt }
+      }
+
+      const setHostCtx = (name, value) => setSimpleCtx(current => ({ ...current, [name]: value }))
+
+      const suggestionFor = (item) => {
+        const text = `${item.label || ''} ${item.target || ''}`
+        if (/mysql|redis|3306|6379|数据库/i.test(text)) return { text: '数据存储异常，建议联系开发', action: 'contact' }
+        if (item.type === 'http' || /nginx|httpd|apache/i.test(text)) return { text: '网站服务异常，可以先尝试重启网站服务', action: 'restart', monitor: item }
+        if (item.type === 'service') return { text: '服务已停止，可以先尝试重启服务', action: 'restart', monitor: item }
+        return { text: '可以先重新检查一次；仍然异常请联系开发', action: 'recheck', monitor: item }
+      }
+
+      const recheckOne = async (host, item) => {
+        setHostCtx(host.name, { phase: 'checking', message: T.checkingNow })
+        try {
+          const data = await api('monitors', { method: 'POST', body: JSON.stringify({ host: host.name, action: 'test', id: item.id }) }, 60_000)
+          const ok = data.result?.ok !== false
+          setHostCtx(host.name, { phase: ok ? 'ok' : 'fail', message: ok ? T.recovered : T.stillBad })
+          await (async () => {
+            try { const fresh = await api(`monitors?host=${encodeURIComponent(host.name)}`, {}, 25_000); setSimpleMonitors(current => ({ ...current, [host.name]: fresh.monitors || [] })) } catch { /* ignore */ }
+          })()
+        } catch (e) { setHostCtx(host.name, { phase: 'fail', message: `${T.stillBad}（${String(e.message || e)}）` }) }
+      }
+
+      const restartWebFor = async (host, monitor) => {
+        if (!monitor) {
+          setNotice(T.contactDev)
+          return
+        }
+        if (!window.confirm(`${T.actionRestartWeb}？\n${T.actionRestartHint}`)) return
+        setHostCtx(host.name, { phase: 'restarting', message: T.restarting })
+        try {
+          await api('service', { method: 'POST', body: JSON.stringify({ host: host.name, service: monitor.target, action: 'restart', confirm: true }) }, timeoutFor('action'))
+          setHostCtx(host.name, { phase: 'checking', message: T.checking })
+          await new Promise(resolve => setTimeout(resolve, 4000))
+          const data = await api('monitors', { method: 'POST', body: JSON.stringify({ host: host.name, action: 'test', id: monitor.id }) }, 60_000)
+          const ok = data.result?.ok !== false
+          setHostCtx(host.name, { phase: ok ? 'ok' : 'fail', message: ok ? T.recovered : T.stillBad })
+          try { const fresh = await api(`monitors?host=${encodeURIComponent(host.name)}`, {}, 25_000); setSimpleMonitors(current => ({ ...current, [host.name]: fresh.monitors || [] })) } catch { /* ignore */ }
+        } catch (e) {
+          setHostCtx(host.name, { phase: 'fail', message: `${T.stillBad}（${String(e.message || e)}）` })
+        }
+      }
+
+      const copyReport = async (host, state) => {
+        const failing = state.failing.map(item => `- ${item.label || item.target}：${item.last?.detail || '异常'}`).join('\n')
+        const recent = alerts.slice(0, 3).map(alert => `- ${alert.message}（${fmt(alert.at)}）`).join('\n')
+        const text = [
+          `【运维异常】${host.alias || host.name}（${host.name}）`,
+          state.unreachable ? '现象：暂时联系不上服务器（网络或 SSH 不通），业务状态未知' : '现象：',
+          state.unreachable ? '' : failing,
+          `时间：${fmt(new Date().toISOString())}`,
+          info ? `版本：v${info.version}` : '',
+          recent ? `最近提醒：\n${recent}` : '',
+          '（由 dsh-ops-kit 生成）',
+        ].filter(Boolean).join('\n')
+        try {
+          await navigator.clipboard.writeText(text)
+          setSimpleNotice(T.reportCopied)
+          setTimeout(() => setSimpleNotice(''), 3000)
+        } catch { setError(text) }
       }
 
       const simpleCards = hosts.map(host => {
         const state = simpleHostState(host)
+        const ctx = simpleCtx[host.name]
         const storage = state.disk >= 95 ? T.storageFull : state.disk >= 85 ? T.storageLow : T.storageOk
         const uptime = state.sample?.uptimeSec ? `${Math.floor(state.sample.uptimeSec / 86400)} 天 ${Math.floor((state.sample.uptimeSec % 86400) / 3600)} 小时` : '—'
         const running = state.list.filter(item => item.type === 'service')
-        const webMonitor = running.find(item => /nginx|httpd|apache/i.test(`${item.label} ${item.target}`))
+        const webMonitor = running.find(item => /nginx|httpd|apache/i.test(`${item.label} ${item.target}`)) || state.list.find(item => item.type === 'http')
         const webChecks = state.list.filter(item => item.type === 'http')
         const dataChecks = state.list.filter(item => item.type === 'port' && /mysql|redis|3306|6379|数据库/i.test(`${item.label} ${item.target}`))
         const otherChecks = state.list.filter(item => !webChecks.includes(item) && !dataChecks.includes(item))
         const otherFailing = otherChecks.filter(item => item.lastOk === false)
         const serviceText = otherChecks.length === 0 ? (state.list.length ? '—' : T.serviceNone)
           : otherFailing.length ? `${otherFailing.length} 项${T.serviceBadText}` : T.serviceOkText
+        const webFailing = webChecks.filter(item => item.lastOk === false)
+        const dataFailing = dataChecks.filter(item => item.lastOk === false)
+        const checkedText = state.lastAt
+          ? `${T.lastChecked} ${(() => {
+              const minutes = Math.round((Date.now() - state.lastAt) / 60_000)
+              return minutes <= 1 ? T.justNow : `${minutes} ${T.minutesAgo}`
+            })()}`
+          : ''
+
         return h('div', { key: host.name, className: 'ops-card' },
           h('div', { className: 'ops-card-h' },
             h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
@@ -1509,30 +1594,52 @@ window.__ModuleLoader__.load({
               style: { fontSize: '13px', fontWeight: 600 },
             }, state.level === 'ok' ? T.simpleOk : state.level === 'warn' ? T.simpleWarn : T.simpleBad)),
           h('div', { className: 'ops-card-b' },
+            state.unreachable
+              ? h('div', { className: 'ops-warn', style: { fontSize: '13px', marginBottom: '6px' } }, T.unreachable)
+              : null,
             h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleStorage), h('span', null, storage)),
             webChecks.length
               ? h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleWeb), h('span', null,
-                  webChecks.every(item => item.lastOk !== false) ? T.serviceOkText : `${webChecks.filter(item => item.lastOk === false).length} 项${T.serviceBadText}`))
+                  webFailing.length ? `${webFailing.length} 项${T.serviceBadText}` : T.serviceOkText))
               : null,
             dataChecks.length
               ? h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleData), h('span', null,
-                  dataChecks.every(item => item.lastOk !== false) ? T.serviceOkText : `${dataChecks.filter(item => item.lastOk === false).length} 项${T.serviceBadText}`))
+                  dataFailing.length ? `${dataFailing.length} 项${T.serviceBadText}` : T.serviceOkText))
               : null,
             h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleService), h('span', null, serviceText)),
             h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleUptime), h('span', null, uptime)),
             state.failing.length
-              ? h('div', { style: { marginTop: '6px' } }, ...state.failing.slice(0, 3).map(item => h('div', { key: item.id, className: 'ops-log-err', style: { fontSize: '12.5px' } }, `· ${item.label || item.target}：${item.last?.detail || '异常'}`)))
+              ? h('div', { style: { marginTop: '6px' } }, ...state.failing.slice(0, 3).map(item => {
+                  const tip = suggestionFor(item)
+                  return h('div', { key: item.id, style: { fontSize: '12.5px', color: '#ff8a8a', lineHeight: 1.9 } },
+                    `· ${item.label || item.target}：${item.last?.detail || '异常'}`,
+                    h('div', { style: { color: 'var(--dsw-alias-text-secondary,#9aa0a6)', paddingLeft: '10px' } },
+                      `${T.suggestion}：${tip.text}`,
+                      tip.action === 'restart'
+                        ? h('button', { className: 'ops-btn ops-btn-sm', style: { marginLeft: '8px' }, onClick: () => { void restartWebFor(host, tip.monitor || webMonitor) } }, T.actionRestartWeb)
+                        : tip.action === 'recheck'
+                          ? h('button', { className: 'ops-btn ops-btn-sm', style: { marginLeft: '8px' }, onClick: () => { void recheckOne(host, item) } }, T.recheckOne)
+                          : h('button', { className: 'ops-btn ops-btn-sm', style: { marginLeft: '8px' }, onClick: () => { void copyReport(host, state) } }, T.simpleReport)))
+                }))
+              : null,
+            ctx ? h('div', {
+              className: ctx.phase === 'ok' ? 'ops-ok' : ctx.phase === 'fail' ? 'ops-bad' : 'ops-warn',
+              style: { fontSize: '12.5px', marginTop: '6px' },
+            }, ctx.message,
+              ctx.phase === 'fail'
+                ? h('button', { className: 'ops-btn ops-btn-sm', style: { marginLeft: '8px' }, onClick: () => { void copyReport(host, state) } }, T.simpleReport)
+                : null)
               : null,
             h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
-              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void loadBase(); setTab(0) } }, T.actionRecheck),
+              h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void recheckOne(host, state.failing[0] || { id: state.list[0]?.id }) } }, T.actionRecheck),
               h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void cleanupHost(host.name) } }, T.actionClean),
               webMonitor
-                ? h('button', {
-                    className: 'ops-btn ops-btn-sm',
-                    title: T.actionRestartHint,
-                    onClick: () => { void (async () => { if (!window.confirm(`${T.actionRestartWeb}？\n${T.actionRestartHint}`)) return; try { await api('service', { method: 'POST', body: JSON.stringify({ host: host.name, service: webMonitor.target, action: 'restart', confirm: true }) }, timeoutFor('action')); setNotice(T.actionRestartWeb + ' ✓'); setTimeout(() => setNotice(''), 3000) } catch (e) { setError(String(e.message || e)) } })() },
-                  }, T.actionRestartWeb)
-                : null)))
+                ? h('button', { className: 'ops-btn ops-btn-sm', title: T.actionRestartHint, onClick: () => { void restartWebFor(host, webMonitor) } }, T.actionRestartWeb)
+                : null,
+              state.level !== 'ok'
+                ? h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void copyReport(host, state) } }, T.simpleReport)
+                : null),
+            checkedText ? h('div', { className: 'ops-dim', style: { fontSize: '11px', marginTop: '6px' } }, checkedText) : null))
       })
 
       const simpleAlerts = h('div', { className: 'ops-card' },
@@ -1550,6 +1657,7 @@ window.__ModuleLoader__.load({
                   : h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void ackAlert(alert) } }, T.alertAck))))))
 
       const simpleView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+        simpleNotice ? h('div', { className: 'ops-ok', style: { fontSize: '12.5px' } }, simpleNotice) : null,
         info ? h('div', { className: 'ops-chips' },
           h('span', { className: 'ops-chip' }, `v${info.version}`),
           h('span', { className: 'ops-dim' }, `${hosts.length} 台服务器`)) : null,
