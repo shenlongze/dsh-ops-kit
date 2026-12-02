@@ -496,6 +496,8 @@ function createApiHandler({ connection } = {}) {
           if (typeof body.diskWarnPercent === 'number') patch.diskWarnPercent = Math.max(50, Math.min(Math.round(body.diskWarnPercent), 99))
           if (typeof body.metricsMinutes === 'number') patch.metricsMinutes = Math.max(1, Math.min(Math.round(body.metricsMinutes), 60))
           if (body.uiMode === 'simple' || body.uiMode === 'pro') patch.uiMode = body.uiMode
+          if (typeof body.logKeepDays === 'number') patch.logKeepDays = Math.max(1, Math.min(Math.round(body.logKeepDays), 90))
+          if (typeof body.logJournalMb === 'number') patch.logJournalMb = Math.max(50, Math.min(Math.round(body.logJournalMb), 4096))
           if (typeof body.aiEnabled === 'boolean') patch.aiEnabled = body.aiEnabled
           if (typeof body.aiProvider === 'string') patch.aiProvider = body.aiProvider.slice(0, 80)
           if (typeof body.aiModel === 'string') patch.aiModel = body.aiModel.slice(0, 120)
@@ -1187,6 +1189,12 @@ function createApiHandler({ connection } = {}) {
         return
       }
 
+      if (route === 'log-usage' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, await logUsage(cfg))
+        return
+      }
+
       sendJson(res, 404, { error: 'not found' })
     } catch (error) {
       sendJson(res, 500, { error: error?.message ?? String(error) })
@@ -1209,6 +1217,8 @@ const DEFAULT_CONFIG = {
   aiProvider: '',
   aiModel: '',
   uiMode: 'pro',
+  logKeepDays: 7,
+  logJournalMb: 200,
 }
 const ALERT_LIMIT = 200
 
@@ -1619,13 +1629,20 @@ async function loadInventory(host) {
 
 /** Safe disk cleanup: rotate-capped logs, old compressed logs, journal vacuum. */
 async function cleanupDisk(cfg) {
+  const config = await loadConfig()
+  const keepDays = Math.max(1, Math.min(Number(config.logKeepDays) || 7, 90))
+  const journalMb = Math.max(50, Math.min(Number(config.logJournalMb) || 200, 4096))
   const command = [
     'before=$(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')',
-    'journalctl --vacuum-size=200M >/dev/null 2>&1 || true',
+    'used_before=$(df -P / | awk \'NR==2{print $3}\')',
+    `journalctl --vacuum-size=${journalMb}M >/dev/null 2>&1 || true`,
     // Only rotated files older than a week; never truncate a live or recent log.
-    'find /var/log -maxdepth 1 -type f \\( -name "*.gz" -o -name "*.old" -o -name "*.1" -o -name "messages-*" -o -name "secure-*" -o -name "maillog-*" -o -name "cron-*" \\) -mtime +7 -delete 2>/dev/null || true',
+    `find /var/log -maxdepth 1 -type f \\( -name "*.gz" -o -name "*.old" -o -name "*.1" -o -name "messages-*" -o -name "secure-*" -o -name "maillog-*" -o -name "cron-*" \\) -mtime +${keepDays} -delete 2>/dev/null || true`,
     'after=$(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')',
-    'echo "DISK_BEFORE $before"; echo "DISK_AFTER $after"; df -h / | tail -1',
+    'used_after=$(df -P / | awk \'NR==2{print $3}\')',
+    'echo "DISK_BEFORE $before"; echo "DISK_AFTER $after"',
+    'echo "USED_BEFORE $used_before"; echo "USED_AFTER $used_after"',
+    'df -h / | tail -1',
   ].join('; ')
   const result = await ssh(cfg, command, 60_000)
   const read = (key) => {
@@ -1637,6 +1654,9 @@ async function cleanupDisk(cfg) {
     ok: result.ok,
     before: read('DISK_BEFORE'),
     after: read('DISK_AFTER'),
+    freedMb: Math.max(0, Math.round(((read('USED_BEFORE') || 0) - (read('USED_AFTER') || 0)) / 1024)),
+    keepDays,
+    journalMb,
     detail: clip(result.stdout, 2_000),
     error: result.ok ? '' : cleanStderr(result.stderr),
   }
@@ -2676,6 +2696,44 @@ async function audited(cfg, action, detail, fn, source = 'panel') {
     throw error
   }
 }
+
+
+/** What logs take up space on one host, largest first. */
+async function logUsage(cfg) {
+  const command = [
+    'echo "JOURNAL $(journalctl --disk-usage 2>/dev/null | tail -1)"',
+    'echo "TOTAL $(du -sm /var/log 2>/dev/null | awk \'{print $1}\')"',
+    'echo "DISK $(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')"',
+    'find /var/log -maxdepth 2 -type f -size +200k 2>/dev/null -printf "%s %T@ %p\\n" | sort -rn | head -12',
+  ].join('; ')
+  const result = await ssh(cfg, command, 40_000)
+  const read = (key) => {
+    const match = result.stdout.match(new RegExp(`^${key} (.*)$`, 'm'))
+    return match ? match[1].trim() : ''
+  }
+  const files = String(result.stdout || '')
+    .split('\n')
+    .map(line => line.match(/^(\d{4,}) (\d{9,}) (.+)$/))
+    .filter(Boolean)
+    .map(match => ({ bytes: Number(match[1]), at: new Date(Number(match[2]) * 1000).toISOString(), path: match[3] }))
+  const journalText = read('JOURNAL')
+  const journalMatch = journalText.match(/([\d.]+)\s*([KMGT])/i)
+  const journalMb = journalMatch
+    ? Math.round(Number(journalMatch[1]) * ({ K: 1 / 1024, M: 1, G: 1024, T: 1024 * 1024 }[journalMatch[2].toUpperCase()] || 1))
+    : null
+  return {
+    host: cfg.name,
+    ok: result.ok,
+    journal: journalText,
+    journalMb,
+    totalMb: Number(read('TOTAL')) || 0,
+    disk: Number(read('DISK')) || null,
+    files,
+    error: result.ok ? '' : cleanStderr(result.stderr),
+  }
+}
+
+export const __logs = { logUsage, cleanupDisk }
 
 export const __monitors = { runMonitor, runMonitorPass }
 
@@ -3792,6 +3850,8 @@ export function apply(ctx) {
         aiProvider: { type: 'string', description: 'provider id for the ops AI; empty means the DSH default model' },
         aiModel: { type: 'string', description: 'model id for the ops AI; empty means the DSH default model' },
         uiMode: { type: 'string', enum: ['simple', 'pro'], description: 'panel mode: simple hides technical pages (for non-technical users)' },
+        logKeepDays: { type: 'number', description: 'keep rotated logs for N days before cleanup deletes them (default 7)' },
+        logJournalMb: { type: 'number', description: 'systemd journal size cap in MB (default 200)' },
       },
       async execute(args = {}) {
         const patch = {}
@@ -3803,6 +3863,8 @@ export function apply(ctx) {
         if (typeof args.scanSec === 'number') patch.scanSec = Math.max(10, Math.min(Math.round(args.scanSec), 600))
         if (typeof args.actionSec === 'number') patch.actionSec = Math.max(10, Math.min(Math.round(args.actionSec), 600))
         if (args.uiMode === 'simple' || args.uiMode === 'pro') patch.uiMode = args.uiMode
+        if (typeof args.logKeepDays === 'number') patch.logKeepDays = Math.max(1, Math.min(Math.round(args.logKeepDays), 90))
+        if (typeof args.logJournalMb === 'number') patch.logJournalMb = Math.max(50, Math.min(Math.round(args.logJournalMb), 4096))
         if (typeof args.aiEnabled === 'boolean') patch.aiEnabled = args.aiEnabled
         if (typeof args.aiProvider === 'string') patch.aiProvider = args.aiProvider.slice(0, 80)
         if (typeof args.aiModel === 'string') patch.aiModel = args.aiModel.slice(0, 120)

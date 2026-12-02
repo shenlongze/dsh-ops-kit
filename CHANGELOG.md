@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Log management for small disks: the Logs tab reports log usage (systemd journal
+  size, /var/log total, largest files, disk %), a configurable retention policy
+  (`logKeepDays`, `logJournalMb`) with a "clean by policy" button, and the cleanup
+  result reports freed MB and the disk change. Real host: journal 265.8 MB,
+  /var/log 308 MB, disk 74%.
 - "清理缓存" was mislabelled: it only ever touched logs. The button is now
   "清理旧日志", the confirmation spells out what is removed, and cleanup no longer
   truncates recent messages-/secure- logs — it only deletes rotated files older

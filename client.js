@@ -157,6 +157,10 @@ window.__ModuleLoader__.load({
       logRange: '时间范围', logRangeAll: '全部', logRange5: '最近 5 分钟', logRange60: '最近 1 小时', logRangeDay: '今天',
       logCopy: '复制', logCopied: '已复制', logFiltered: '已按条件过滤', logEmpty: '没有匹配的日志',
       logFrames: '行堆栈', logExpand: '展开', logCollapse: '折叠', logExpandAll: '展开全部', logCollapseAll: '折叠全部',
+      logUsage: '日志占用', logJournal: 'systemd 日志', logTotal: '/var/log 合计', logTop: '最大的日志文件',
+      logPolicy: '清理策略：删除 {0} 天前的轮转日志，systemd 日志压到 {1}MB', logCleanNow: '按策略清理', logCleanResult: '已释放 {0} MB，磁盘 {1}% → {2}%',
+      logNoUsage: '正在读取日志占用…', logNoBig: '没有超过 200KB 的普通日志文件，占用主要来自 systemd 日志。', logUsageHint: '小服务器磁盘容易被日志占满；这里能看到是谁占的，按策略清理只删旧日志。',
+      logKeepDays: '保留天数', logJournalMb: 'systemd 上限（MB）', logPolicySaved: '已保存',
       logPick: '选择日志来源', logManual: '或手动输入',
       logSource: '日志来源（可下拉选：服务名 / pid:12345 / file:/var/log/x.log）', lines: '行数', load: '读取', auto: '自动刷新（5s）',
       logHint: '不知道填什么？点输入框会弹出下拉列表：systemd 服务（如 nginx.service）、java 进程（pid:12345）、或日志文件（file:/var/log/xxx.log）。选 java 进程时插件自己找日志——属于某个服务就用 journalctl，否则取它打开的最新 .log / .out 文件。',
@@ -268,6 +272,10 @@ window.__ModuleLoader__.load({
       logRange: 'Range', logRangeAll: 'All', logRange5: 'Last 5 min', logRange60: 'Last hour', logRangeDay: 'Today',
       logCopy: 'Copy', logCopied: 'Copied', logFiltered: 'filtered', logEmpty: 'No matching lines',
       logFrames: 'stack lines', logExpand: 'Show', logCollapse: 'Hide', logExpandAll: 'Expand all', logCollapseAll: 'Collapse all',
+      logUsage: 'Log usage', logJournal: 'systemd journal', logTotal: '/var/log total', logTop: 'Largest log files',
+      logPolicy: 'Cleanup: delete rotated logs older than {0} days, vacuum the journal to {1}MB', logCleanNow: 'Clean by policy', logCleanResult: 'Freed {0} MB, disk {1}% → {2}%',
+      logNoUsage: 'Reading log usage…', logNoBig: 'No single log file over 200 KB — the space is mostly the systemd journal.', logUsageHint: 'Small servers fill up with logs; this shows what takes the space, and the cleanup only removes old files.',
+      logKeepDays: 'Keep days', logJournalMb: 'Journal cap (MB)', logPolicySaved: 'Saved',
       logPick: 'Pick a source', logManual: 'or type one',
       logSource: 'Log source (pick from the list: unit / pid:12345 / file:/var/log/x.log)', lines: 'Lines', load: 'Load', auto: 'Auto refresh (5s)',
       logHint: 'Not sure what to type? Click the field for a list: a systemd unit (nginx.service), a java process (pid:12345), or a log file (file:/var/log/x.log). For a java process the plugin finds the log itself — journalctl when it belongs to a unit, otherwise the newest .log / .out file it has open.',
@@ -645,6 +653,8 @@ window.__ModuleLoader__.load({
       const [logExpanded, setLogExpanded] = React.useState({})
       const [logAllOpen, setLogAllOpen] = React.useState(false)
       const [logCount, setLogCount] = React.useState(0)
+      const [logUsageData, setLogUsageData] = React.useState(null)
+      const [logPolicyBusy, setLogPolicyBusy] = React.useState(false)
       const [logAuto, setLogAuto] = React.useState(false)
       const [sslDomain, setSslDomain] = React.useState('')
       const [sslResult, setSslResult] = React.useState(null)
@@ -1199,6 +1209,7 @@ window.__ModuleLoader__.load({
         void (async () => {
           try { const data = await api(`log-sources?host=${encodeURIComponent(cHost || hosts[0]?.name)}`, {}, 60_000); setLogGroups(data.groups || []) } catch { setLogGroups([]) }
         })()
+        void loadLogUsage()
         void loadLogs()
       }, [detailHost, detailTab, cHost])
 
@@ -1997,6 +2008,24 @@ window.__ModuleLoader__.load({
             : null)
       })
 
+      const loadLogUsage = async () => {
+        try { const data = await api(`log-usage?host=${encodeURIComponent(cHost || hosts[0]?.name)}`, {}, 90_000); setLogUsageData(data) }
+        catch { setLogUsageData(null) }
+      }
+
+      const cleanByPolicy = async () => {
+        const keep = Number(config.logKeepDays) || 7
+        const journal = Number(config.logJournalMb) || 200
+        if (!window.confirm(`${T.logCleanNow}？\n${T.logPolicy.replace('{0}', keep).replace('{1}', journal)}`)) return
+        setLogPolicyBusy(true)
+        try {
+          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, confirm: true }) }, timeoutFor('action') * 3)
+          setNotice(T.logCleanResult.replace('{0}', data.freedMb ?? 0).replace('{1}', data.before ?? '?').replace('{2}', data.after ?? '?'))
+          setTimeout(() => setNotice(''), 5000)
+          await loadLogUsage()
+        } catch (e) { setError(String(e.message || e)) } finally { setLogPolicyBusy(false) }
+      }
+
       const copyLogs = async () => {
         try {
           await navigator.clipboard.writeText(logText || '')
@@ -2005,8 +2034,33 @@ window.__ModuleLoader__.load({
         } catch { /* clipboard unavailable */ }
       }
 
+      const logUsageCard = h('div', { className: 'ops-card' },
+        h('div', { className: 'ops-card-h' },
+          h('span', null, T.logUsage,
+            logUsageData?.disk !== null && logUsageData?.disk !== undefined ? h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, `磁盘 ${logUsageData.disk}%`) : null),
+          h('span', { className: 'ops-chips' },
+            h('button', { className: 'ops-btn ops-btn-sm', disabled: logPolicyBusy, onClick: () => { void loadLogUsage() } }, T.fsRefresh),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: logPolicyBusy, onClick: () => { void cleanByPolicy() } }, logPolicyBusy ? T.cleaning : T.logCleanNow))),
+        h('div', { className: 'ops-card-b' },
+          logUsageData
+            ? h('div', null,
+                h('div', { className: 'ops-modal-row' }, h('b', null, T.logJournal), h('span', null, logUsageData.journalMb !== null && logUsageData.journalMb !== undefined ? `${logUsageData.journalMb} MB` : (logUsageData.journal || '—'))),
+                h('div', { className: 'ops-modal-row' }, h('b', null, T.logTotal), h('span', null, `${logUsageData.totalMb || 0} MB`)),
+                h('p', { className: 'ops-sub', style: { margin: '6px 0' } }, T.logPolicy.replace('{0}', Number(config.logKeepDays) || 7).replace('{1}', Number(config.logJournalMb) || 200)),
+                logUsageData.files.length
+                  ? h('div', null,
+                      h('div', { className: 'ops-sub', style: { fontSize: '11px' } }, T.logTop),
+                      ...logUsageData.files.map(file => h('div', { key: file.path, className: 'ops-row', style: { gridTemplateColumns: '1fr auto auto' } },
+                        h('span', { className: 'ops-mono', style: { fontSize: '11.5px' } }, file.path),
+                        h('span', { className: 'ops-dim' }, `${(file.bytes / 1048576).toFixed(1)} MB`),
+                        h('span', { className: 'ops-dim', style: { fontSize: '11px' } }, fmt(file.at)))))
+                  : h('p', { className: 'ops-empty' }, T.logNoBig),
+                h('p', { className: 'ops-sub', style: { margin: '6px 0 0', fontSize: '11.5px' } }, T.logUsageHint))
+            : h('p', { className: 'ops-empty' }, T.logNoUsage)))
+
       const logsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         viewHint(T.hintLogs),
+        logUsageCard,
         h('div', { className: 'ops-chips' }, (detailHost ? null : hostPicker(cHost, setCHost))),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.logs),
@@ -2870,6 +2924,16 @@ const termKey = (event) => {
               }, (T.channelLevels || [])[index])),
               h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: chBusy === 'add', onClick: () => { void saveChannel() } }, chBusy === 'add' ? T.reading : T.channelAdd)),
             h('p', { className: 'ops-sub', style: { margin: '8px 0 0' } }, T.channelHint))),
+        h('div', { className: 'ops-card' },
+          h('div', { className: 'ops-card-h' }, h('span', null, T.logUsage),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.save)),
+          h('div', { className: 'ops-card-b' },
+            h('div', { className: 'ops-chips' },
+              h('label', { className: 'ops-sub' }, T.logKeepDays,
+                h('input', { className: 'ops-input', type: 'number', min: 1, max: 90, value: config.logKeepDays ?? 7, style: { width: '80px' }, onChange: e => setConfig({ ...config, logKeepDays: Number(e.target.value) }) })),
+              h('label', { className: 'ops-sub' }, T.logJournalMb,
+                h('input', { className: 'ops-input', type: 'number', min: 50, max: 4096, value: config.logJournalMb ?? 200, style: { width: '90px' }, onChange: e => setConfig({ ...config, logJournalMb: Number(e.target.value) }) }))),
+            h('p', { className: 'ops-sub', style: { margin: 0 } }, T.logPolicy.replace('{0}', Number(config.logKeepDays) || 7).replace('{1}', Number(config.logJournalMb) || 200)))),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.auditTitle)),
           h('div', { className: 'ops-card-b' },
