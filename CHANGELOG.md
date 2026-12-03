@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 — 2026-12-03
+
+- Display name is now **OPC-运维工作台** (was OPC-运维平台): panel title, sidebar
+  entry, render-error screen, `locale/zh.json` and the package description all
+  follow. The English name stays `OPC Ops`; the package id stays `dsh-ops-kit`.
+
 ## 0.4.0 — 2026-12-02
 
 - Display name is now OPC-运维平台 (English: OPC Ops) in the panel title, sidebar

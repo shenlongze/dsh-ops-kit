@@ -18,10 +18,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const PANEL = 'ops-kit'
 
-    const LABEL = { zh: 'OPC-运维平台', en: 'OPC Ops' }
+    const LABEL = { zh: 'OPC-运维工作台', en: 'OPC Ops' }
     const zh = (typeof navigator !== 'undefined' && String(navigator.language || '').toLowerCase().startsWith('zh'))
     const T = zh ? {
-      title: 'OPC-运维平台', sub: '看状态、看图表、看配置、管应用 —— 不用敲命令。',
+      title: 'OPC-运维工作台', sub: '看状态、看图表、看配置、管应用 —— 不用敲命令。',
       tabs: ['概览', '监控', '配置', '应用', '排查', '日志', '文件', '终端', '助手', '设置'],
       refresh: '刷新', add: '添加服务器', save: '保存', cancel: '取消',
       name: '名称', host: '地址', user: '用户', key: '私钥（可空）', password: '密码（可空）',
@@ -3716,7 +3716,7 @@ const termKey = (event) => {
       render() {
         if (this.state.error) {
           return h('div', { style: { padding: '20px', color: 'var(--dsw-alias-danger,#ff6b6b)', fontSize: '13px', lineHeight: 1.7 } },
-            h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, 'OPC-运维平台 渲染失败'),
+            h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, 'OPC-运维工作台 渲染失败'),
             h('pre', { style: { whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '12px' } },
               String(this.state.error?.stack || this.state.error?.message || this.state.error)))
         }
