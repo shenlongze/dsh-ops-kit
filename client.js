@@ -687,6 +687,15 @@ window.__ModuleLoader__.load({
         h('polyline', { points: d, fill: 'none', stroke: color, strokeWidth: 1.6 }))
     }
 
+    const sizeText = (bytes, dir) => {
+      if (dir) return '—'
+      const n = Number(bytes) || 0
+      if (n < 1024) return `${n} B`
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+      if (n < 1024 * 1024 * 1024) return `${(n / 1048576).toFixed(1)} MB`
+      return `${(n / 1073741824).toFixed(1)} GB`
+    }
+
     const viewHint = (text) => h('p', { className: 'ops-sub', style: { margin: 0, fontSize: '12.5px' } }, text)
 
     const hostPicker = (hosts, value, onChange) => h('div', { className: 'ops-chips' },
@@ -697,6 +706,80 @@ window.__ModuleLoader__.load({
       }, host.name)))
 
     /** 监控：CPU/内存/磁盘/网络/IO 曲线；自己加载采样，不牵动其它 tab。 */
+    /** 诊断卡片：概览页和主机详情页共用。 */
+    function renderDiagCard({ diag, askAi, setDiag, setNotice, cleanupHost, doAction, setTab, setCHost }) {
+      return diag ? h('div', { className: 'ops-card' },
+        h('div', { className: 'ops-card-h' },
+          h('span', null, `${T.diagnose}: ${diag.host}`),
+          h('span', { className: diag.result?.level === 'ok' ? 'ops-ok' : diag.result?.level === 'warn' ? 'ops-warn' : 'ops-bad', style: { fontSize: '12px' } },
+            diag.loading ? T.diagnosing : (diag.result?.headline || ''))),
+        h('div', { className: 'ops-card-b' },
+          h('div', { className: 'ops-chips' },
+            h('input', {
+              className: 'ops-input',
+              style: { flex: '1 1 260px' },
+              placeholder: T.askPh,
+              value: diag.question,
+              onChange: e => setDiag({ ...diag, question: e.target.value }),
+              onKeyDown: e => { if (e.key === 'Enter') void askAi(diag.host, diag.question) },
+            }),
+            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: diag.loading, onClick: () => { void askAi(diag.host, diag.question) } }, diag.loading ? T.diagnosing : T.ask),
+            h('button', {
+              className: 'ops-btn ops-btn-sm',
+              onClick: () => {
+                const text = `用运维工具排查一下 ${diag.host}：${diag.question || L('有什么问题？', 'What is the issue?')}`
+                void navigator.clipboard?.writeText(text).then(() => {
+                  setNotice(L('已复制，粘贴到对话框让 AI 深入分析', 'Copied — paste it into the chat for the AI to dig in'))
+                  setTimeout(() => setNotice(''), 3000)
+                }).catch(() => {})
+              },
+            }, L('复制到对话', 'Copy to chat')),
+            h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDiag(null) }, T.close2)),
+          h('div', { className: 'ops-chips' },
+            ...T.askPreset.map(text => h('button', { key: text, className: 'ops-btn ops-btn-sm', onClick: () => { void askAi(diag.host, text) } }, text))),
+          diag.loading ? h('p', { className: 'ops-empty' }, T.loading) : null,
+          !diag.loading && diag.result ? h('div', null,
+            diag.result.ai
+              ? h('div', {
+                  style: {
+                    padding: '12px 14px',
+                    margin: '0 0 10px',
+                    borderRadius: '10px',
+                    background: 'var(--dsw-alias-bg,#15181c)',
+                    border: '1px solid var(--dsw-alias-border,#3a3f45)',
+                    fontSize: '13px',
+                    lineHeight: 1.75,
+                    whiteSpace: 'pre-wrap',
+                  },
+                }, diag.result.ai)
+              : (diag.result.summary ? h('p', { className: 'ops-sub', style: { margin: '0 0 10px', lineHeight: 1.7 } }, diag.result.summary) : null),
+            ...((diag.result.sections || []).map((item, index) => h('div', {
+              key: index,
+              style: { display: 'flex', gap: '10px', alignItems: 'flex-start', padding: '8px 0', borderTop: index === 0 ? 'none' : '1px solid var(--dsw-alias-border,#3a3f45)' },
+            },
+              h('i', { className: 'ops-dot ' + (item.status === 'ok' ? 'ok' : item.status === 'warn' ? 'warn' : item.status === 'bad' ? 'bad' : 'unknown'), style: { marginTop: '5px' } }),
+              h('div', { style: { minWidth: 0 } },
+                h('div', { style: { fontSize: '13px', fontWeight: 600 } }, item.title),
+                h('div', { className: 'ops-sub', style: { lineHeight: 1.6 } }, item.detail),
+                item.advice ? h('div', { className: 'ops-dim', style: { lineHeight: 1.6 } }, item.advice) : null)))),
+            (diag.result.reasons || []).length && !(diag.result.sections || []).length
+              ? h('div', null, ...diag.result.reasons.map((reason, index) => h('div', { key: 'r' + index, className: 'ops-sub' }, '· ' + reason)))
+              : null,
+            (diag.result.actions || []).length ? h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
+              h('span', { className: 'ops-sub' }, T.next),
+              ...(diag.result.actions || []).map(action => h('button', {
+                key: action.id,
+                className: 'ops-btn ops-btn-sm',
+                onClick: () => {
+                  if (action.id === 'cleanup') void cleanupHost(diag.host)
+                  else if (action.id === 'goto-service') { setTab(3); setCHost(diag.host) }
+                  else if (action.id.startsWith('restart:')) void doAction('service', action.id.slice(8), 'restart', diag.host)
+                },
+              }, action.label))) : null,
+            diag.result.hint ? h('p', { className: 'ops-warn', style: { fontSize: '12px', margin: '8px 0 0' } }, diag.result.hint) : null) : null))
+        : null
+    }
+
     /** 只有这类 unit 值得推荐给普通用户；dbus/getty/gssproxy 等系统服务不提示。 */
     const BUSINESS_SERVICE = /(nginx|apache|httpd|mysql|mariadb|postgres|redis|mongo|elasticsearch|php|java|tomcat|node|pm2|gunicorn|uwsgi|docker|containerd|supervisor|frp|traefik|caddy|haproxy|kafka|rabbit|memcached|minio|baota)/i
     const BUSINESS_PORTS = new Set([80, 443, 3000, 3306, 5432, 6379, 8000, 8080, 8443, 9000, 9200, 27017])
@@ -1065,7 +1148,55 @@ window.__ModuleLoader__.load({
     }
 
     /** 文件管理：浏览/上传/下载/编辑/压缩，状态全部自带。 */
-    function FilesTab({ host, picker, setError, setNotice, confirmDialog }) {
+    const CHUNK_BYTES = 4 * 1024 * 1024
+
+    /** 分片下载到本地（文件页与备份下载共用）。 */
+    async function downloadFileTo({ host, path, name, setBusy, setProgress, setError }) {
+        setBusy('dl:' + path)
+        try {
+          const first = await api(`download-chunk?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path)}&offset=0&length=1`, {}, 60_000)
+          const size = Number(first.size) || 0
+          if (size > 100 * 1024 * 1024) { setError(T.fsTooBig); return }
+          const parts = []
+          let offset = 0
+          const started = Date.now()
+          setProgress({ label: T.fsDownloading, name, done: 0, total: size, eta: null, speed: 0 })
+          while (offset < size) {
+            let chunk = null
+            for (let attempt = 0; attempt < 3 && !chunk; attempt += 1) {
+              try {
+                chunk = await api(`download-chunk?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path)}&offset=${offset}&length=${CHUNK_BYTES}`, {}, 300_000)
+              } catch (error) {
+                if (attempt === 2) throw error
+                await new Promise(resolve => setTimeout(resolve, 800))
+              }
+            }
+            const bytes = Uint8Array.from(atob(chunk.base64 || ''), ch => ch.charCodeAt(0))
+            if (bytes.length === 0) break
+            parts.push(bytes)
+            offset += bytes.length
+            const seconds = Math.max(0.5, (Date.now() - started) / 1000)
+            const speed = offset / seconds
+            setProgress({
+              label: T.fsDownloading,
+              name,
+              done: offset,
+              total: size,
+              speed: Math.round((speed / 1048576) * 10) / 10,
+              eta: speed > 0 ? Math.max(0, Math.round((size - offset) / speed)) : null,
+            })
+          }
+          const url = URL.createObjectURL(new Blob(parts))
+          const a = document.createElement('a')
+          a.href = url
+          a.download = name || 'download'
+          a.click()
+          setTimeout(() => URL.revokeObjectURL(url), 3000)
+        } catch (e) { setError(String(e.message || e)) } finally { setBusy(''); setProgress(null) }
+      }
+
+
+    function FilesTab({ host, picker, setError, setNotice, confirmDialog, timeoutFor }) {
       const [fsPath, setFsPath] = React.useState('/')
       const [fsEntries, setFsEntries] = React.useState(null)
       const [fsTree, setFsTree] = React.useState({})
@@ -1108,7 +1239,6 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
       }
 
-      const CHUNK_BYTES = 4 * 1024 * 1024
       const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i
 
       const hostFsKey = () => `ops-kit:fs:${host || 'default'}`
@@ -1142,49 +1272,7 @@ window.__ModuleLoader__.load({
         saveFavs({ ...fsFavs, favs: has ? fsFavs.favs.filter(item => item !== path) : [path, ...fsFavs.favs].slice(0, 12) })
       }
 
-      const downloadFile = async (path, name) => {
-        setFsBusy('dl:' + path)
-        try {
-          const first = await api(`download-chunk?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path)}&offset=0&length=1`, {}, 60_000)
-          const size = Number(first.size) || 0
-          if (size > 100 * 1024 * 1024) { setError(T.fsTooBig); return }
-          const parts = []
-          let offset = 0
-          const started = Date.now()
-          setFsProgress({ label: T.fsDownloading, name, done: 0, total: size, eta: null, speed: 0 })
-          while (offset < size) {
-            let chunk = null
-            for (let attempt = 0; attempt < 3 && !chunk; attempt += 1) {
-              try {
-                chunk = await api(`download-chunk?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path)}&offset=${offset}&length=${CHUNK_BYTES}`, {}, 300_000)
-              } catch (error) {
-                if (attempt === 2) throw error
-                await new Promise(resolve => setTimeout(resolve, 800))
-              }
-            }
-            const bytes = Uint8Array.from(atob(chunk.base64 || ''), ch => ch.charCodeAt(0))
-            if (bytes.length === 0) break
-            parts.push(bytes)
-            offset += bytes.length
-            const seconds = Math.max(0.5, (Date.now() - started) / 1000)
-            const speed = offset / seconds
-            setFsProgress({
-              label: T.fsDownloading,
-              name,
-              done: offset,
-              total: size,
-              speed: Math.round((speed / 1048576) * 10) / 10,
-              eta: speed > 0 ? Math.max(0, Math.round((size - offset) / speed)) : null,
-            })
-          }
-          const url = URL.createObjectURL(new Blob(parts))
-          const a = document.createElement('a')
-          a.href = url
-          a.download = name || 'download'
-          a.click()
-          setTimeout(() => URL.revokeObjectURL(url), 3000)
-        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy(''); setFsProgress(null) }
-      }
+      const downloadFile = (path, name) => downloadFileTo({ host, path, name, setBusy: setFsBusy, setProgress: setFsProgress, setError })
 
       const uploadFile = async (file) => {
         if (!file) return
@@ -1860,7 +1948,7 @@ window.__ModuleLoader__.load({
 
       const assistantView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
         h('div', { className: 'ops-chips' },
-          hostPicker(hosts, cHost, setCHost),
+          picker,
           h('span', { className: 'ops-chip' }, T.aiName),
           chatNotice ? h('span', { className: 'ops-ok', style: { fontSize: '12px' } }, chatNotice) : null),
         h('div', { className: 'ops-chat', id: 'ops-chat' },
@@ -1890,7 +1978,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 终端与控制台：控制台输入/历史自带，SSH 会话由 Panel 持有。 */
-    function TerminalTab({ host, picker, term, setTerm, openTerm, closeTerm, busy, aiMode, aiDraft, quickCommands, termKey, sendKey, focusTerm, generateCommand, runGenerated, aiResult, aiIntent, setAiIntent, aiBusy, setAiMode, setAiDraft, askLog, error, output, consoleCmd, setConsoleCmd, consoleOut, consoleHistory, runConsole }) {
+    function TerminalTab({ host, picker, term, setTerm, openTerm, closeTerm, busy, aiMode, aiDraft, quickCommands, termKey, sendKey, focusTerm, generateCommand, runGenerated, aiResult, setAiResult, aiIntent, setAiIntent, aiBusy, setAiMode, setAiDraft, askLog, error, output, consoleCmd, setConsoleCmd, consoleOut, consoleHistory, runConsole }) {
 
       const terminalView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
         viewHint(T.hintTerminal),
@@ -2350,76 +2438,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'ops-num' }, h('b', { className: 'ops-warn' }, String(countOf('warn'))), h('span', null, T.needLook)),
         h('div', { className: 'ops-num' }, h('b', { className: 'ops-bad' }, String(countOf('bad'))), h('span', null, T.offline)))
 
-      const diagView = diag ? h('div', { className: 'ops-card' },
-        h('div', { className: 'ops-card-h' },
-          h('span', null, `${T.diagnose}: ${diag.host}`),
-          h('span', { className: diag.result?.level === 'ok' ? 'ops-ok' : diag.result?.level === 'warn' ? 'ops-warn' : 'ops-bad', style: { fontSize: '12px' } },
-            diag.loading ? T.diagnosing : (diag.result?.headline || ''))),
-        h('div', { className: 'ops-card-b' },
-          h('div', { className: 'ops-chips' },
-            h('input', {
-              className: 'ops-input',
-              style: { flex: '1 1 260px' },
-              placeholder: T.askPh,
-              value: diag.question,
-              onChange: e => setDiag({ ...diag, question: e.target.value }),
-              onKeyDown: e => { if (e.key === 'Enter') void askAi(diag.host, diag.question) },
-            }),
-            h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: diag.loading, onClick: () => { void askAi(diag.host, diag.question) } }, diag.loading ? T.diagnosing : T.ask),
-            h('button', {
-              className: 'ops-btn ops-btn-sm',
-              onClick: () => {
-                const text = `用运维工具排查一下 ${diag.host}：${diag.question || L('有什么问题？', 'What is the issue?')}`
-                void navigator.clipboard?.writeText(text).then(() => {
-                  setNotice(L('已复制，粘贴到对话框让 AI 深入分析', 'Copied — paste it into the chat for the AI to dig in'))
-                  setTimeout(() => setNotice(''), 3000)
-                }).catch(() => {})
-              },
-            }, L('复制到对话', 'Copy to chat')),
-            h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setDiag(null) }, T.close2)),
-          h('div', { className: 'ops-chips' },
-            ...T.askPreset.map(text => h('button', { key: text, className: 'ops-btn ops-btn-sm', onClick: () => { void askAi(diag.host, text) } }, text))),
-          diag.loading ? h('p', { className: 'ops-empty' }, T.loading) : null,
-          !diag.loading && diag.result ? h('div', null,
-            diag.result.ai
-              ? h('div', {
-                  style: {
-                    padding: '12px 14px',
-                    margin: '0 0 10px',
-                    borderRadius: '10px',
-                    background: 'var(--dsw-alias-bg,#15181c)',
-                    border: '1px solid var(--dsw-alias-border,#3a3f45)',
-                    fontSize: '13px',
-                    lineHeight: 1.75,
-                    whiteSpace: 'pre-wrap',
-                  },
-                }, diag.result.ai)
-              : (diag.result.summary ? h('p', { className: 'ops-sub', style: { margin: '0 0 10px', lineHeight: 1.7 } }, diag.result.summary) : null),
-            ...((diag.result.sections || []).map((item, index) => h('div', {
-              key: index,
-              style: { display: 'flex', gap: '10px', alignItems: 'flex-start', padding: '8px 0', borderTop: index === 0 ? 'none' : '1px solid var(--dsw-alias-border,#3a3f45)' },
-            },
-              h('i', { className: 'ops-dot ' + (item.status === 'ok' ? 'ok' : item.status === 'warn' ? 'warn' : item.status === 'bad' ? 'bad' : 'unknown'), style: { marginTop: '5px' } }),
-              h('div', { style: { minWidth: 0 } },
-                h('div', { style: { fontSize: '13px', fontWeight: 600 } }, item.title),
-                h('div', { className: 'ops-sub', style: { lineHeight: 1.6 } }, item.detail),
-                item.advice ? h('div', { className: 'ops-dim', style: { lineHeight: 1.6 } }, item.advice) : null)))),
-            (diag.result.reasons || []).length && !(diag.result.sections || []).length
-              ? h('div', null, ...diag.result.reasons.map((reason, index) => h('div', { key: 'r' + index, className: 'ops-sub' }, '· ' + reason)))
-              : null,
-            (diag.result.actions || []).length ? h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
-              h('span', { className: 'ops-sub' }, T.next),
-              ...(diag.result.actions || []).map(action => h('button', {
-                key: action.id,
-                className: 'ops-btn ops-btn-sm',
-                onClick: () => {
-                  if (action.id === 'cleanup') void cleanupHost(diag.host)
-                  else if (action.id === 'goto-service') { setTab(3); setCHost(diag.host) }
-                  else if (action.id.startsWith('restart:')) void doAction('service', action.id.slice(8), 'restart', diag.host)
-                },
-              }, action.label))) : null,
-            diag.result.hint ? h('p', { className: 'ops-warn', style: { fontSize: '12px', margin: '8px 0 0' } }, diag.result.hint) : null) : null))
-        : null
+      const diagView = renderDiagCard({ diag, askAi, setDiag, setNotice, cleanupHost, doAction, setTab, setCHost })
 
       const onboardingView = h('div', { className: 'ops-card' },
         h('div', { className: 'ops-card-h' },
@@ -2772,7 +2791,7 @@ window.__ModuleLoader__.load({
           certsCard,
           monitorsCard,
           servicesCard,
-          diag && diag.host === host.name ? diagView : null)
+          diag && diag.host === host.name ? renderDiagCard({ diag, askAi, setDiag, setNotice, cleanupHost, doAction, setTab, setCHost }) : null)
       })()
 
       return hostDetailView
@@ -3000,7 +3019,7 @@ window.__ModuleLoader__.load({
         if (!command) return
         setBusy('console')
         try {
-          const payload = { command, hosts: [host] }
+          const payload = { command, hosts: [cHost || hosts[0]?.name] }
           if (options.confirm) payload.confirm = true
           const data = await api('exec', { method: 'POST', body: JSON.stringify(payload) }, timeoutFor('action'))
           if (data?.needsConfirm) {
@@ -3640,7 +3659,14 @@ window.__ModuleLoader__.load({
 
       const downloadBackup = async () => {
         if (!cleanBackupFile) return
-        await downloadFile(cleanBackupFile.path, cleanBackupFile.path.split('/').pop())
+        await downloadFileTo({
+          host: cHost || hosts[0]?.name,
+          path: cleanBackupFile.path,
+          name: cleanBackupFile.path.split('/').pop(),
+          setBusy: setBackupBusy,
+          setProgress: () => {},
+          setError,
+        })
       }
 
       const confirmClean = async () => {
@@ -3829,7 +3855,7 @@ window.__ModuleLoader__.load({
         : ['df -h', 'free -h', 'uptime', 'systemctl --failed', 'docker ps', 'tail -n 30 /var/log/messages']
 
       const subBody = detailHost
-        ? ({ monitor: h(MonitorTab, { hosts, detailHost, detailTab, loadingMap, markLoading, setError }), config: h(ConfigTab, { busy, cHost, detailHost, histDiff, histList, histPath, hosts, inv, loadHistory, loadInv, monitorSuggestions, monitors, opBusy, restoreVersion, sectionList, services, setCHost, setHistPath, showDiff }), apps: h(AppsTab, { addSuggestions, busy, cHost, config, confirmDialog, detailHost, doAction, fileState, hosts, inv, loadInv, monBusy, monitorSuggestions, openFile, output, saveFile, setError, setCHost, setDetailTab, setFileState, setLogRequest }), logs: h(LogsTab, { host: cHost || hosts[0]?.name, notice, logRequest, picker: detailHost ? null : hostPicker(hosts, cHost, setCHost), setError, setNotice, timeoutFor, onInventoryRefresh: loadInv, config, logUsageData, loadLogUsage, openCleanPreview, cleanBusyHost, cleanRunBusy, backupBusy }), files: h(FilesTab, { host: cHost || hosts[0]?.name, picker: detailHost ? null : hostPicker(hosts, cHost, setCHost), setError, setNotice, confirmDialog }), terminal: h(TerminalTab, { host: cHost || hosts[0]?.name, picker: detailHost ? null : hostPicker(hosts, cHost, setCHost), term, setTerm, openTerm, closeTerm, busy, aiMode, aiDraft, quickCommands, termKey, sendKey, focusTerm, generateCommand, runGenerated, aiResult, aiIntent, setAiIntent, aiBusy, setAiMode, setAiDraft, askLog, error, output, consoleCmd, setConsoleCmd, consoleOut, consoleHistory, runConsole }), backups: h(BackupsTab, { host: dhost(), confirmDialog, trackJob, setError, refreshTick }), cron: h(CronTab, { host: dhost(), setError, loadingMap, markLoading, refreshTick }), deploy: h(DeployTab, { host: dhost(), trackJob, setError, loadingMap, refreshTick }) }[detailTab] || h(HostDetailTab, { ackAlert: ackAlert, ackMonitorUi: ackMonitorUi, addHost: addHost, addSuggestions: addSuggestions, adding: adding, aiBusy: aiBusy, aiDraft: aiDraft, aiIntent: aiIntent, aiMode: aiMode, aiModels: aiModels, aiResult: aiResult, alerts: alerts, applyTemplateUi: applyTemplateUi, askAi: askAi, askBusy: askBusy, askHost: askHost, askLog: askLog, askQuestion: askQuestion, audit: audit, backupBusy: backupBusy, backupSelected: backupSelected, busy: busy, cHost: cHost, certs: certs, chBusy: chBusy, channelForm: channelForm, channels: channels, chatNotice: chatNotice, cleanBackupFile: cleanBackupFile, cleanBusyHost: cleanBusyHost, cleanPreview: cleanPreview, cleanRunBusy: cleanRunBusy, cleanSel: cleanSel, cleanupHost: cleanupHost, closeTerm: closeTerm, config: config, confirmClean: confirmClean, confirmDialog: confirmDialog, conns: conns, consoleCmd: consoleCmd, consoleHistory: consoleHistory, consoleOut: consoleOut, copyDiagnostics: copyDiagnostics, copyReport: copyReport, copyText: copyText, countOf: countOf, createServiceUi: createServiceUi, detailHost: detailHost, detailTab: detailTab, dhost: dhost, diag: diag, diagnoseMonitorUi: diagnoseMonitorUi, diagnosticsText: diagnosticsText, doAction: doAction, downloadBackup: downloadBackup, editMonitor: editMonitor, editName: editName, error: error, fileState: fileState, focusTerm: focusTerm, form: form, generateCommand: generateCommand, health: health, histDiff: histDiff, histList: histList, histPath: histPath, hosts: hosts, info: info, installKeyOn: installKeyOn, inv: inv, loadBase: loadBase, loadCerts: loadCerts, loadChannels: loadChannels, loadHealth: loadHealth, loadHistory: loadHistory, loadInv: loadInv, loadLogUsage: loadLogUsage, loadMaintenance: loadMaintenance, loadMonitors: loadMonitors, loadServicesUi: loadServicesUi, loadTemplatesUi: loadTemplatesUi, loadingMap: loadingMap, logRequest: logRequest, logUsageData: logUsageData, maintenanceUntil: maintenanceUntil, markLoading: markLoading, metricBox: metricBox, monBusy: monBusy, monEditId: monEditId, monForm: monForm, monitorSuggestions: monitorSuggestions, monitors: monitors, notice: notice, opBusy: opBusy, opOut: opOut, openCleanPreview: openCleanPreview, openFile: openFile, openHost: openHost, openTerm: openTerm, output: output, overview: overview, p2Busy: p2Busy, quickText: quickText, recheckHost: recheckHost, recheckOne: recheckOne, refreshTick: refreshTick, removeChannelUi: removeChannelUi, removeHost: removeHost, removeMonitor: removeMonitor, removeServiceUi: removeServiceUi, removeTemplateUi: removeTemplateUi, renewCertsNow: renewCertsNow, restartWebFor: restartWebFor, restoreVersion: restoreVersion, runConsole: runConsole, runGenerated: runGenerated, runNeedsConfirm: runNeedsConfirm, saveAsTemplate: saveAsTemplate, saveChannel: saveChannel, saveConfig: saveConfig, saveFile: saveFile, saveMonitor: saveMonitor, sectionList: sectionList, selectedLogPaths: selectedLogPaths, sendKey: sendKey, services: services, setAdding: setAdding, setAiDraft: setAiDraft, setAiIntent: setAiIntent, setAiMode: setAiMode, setAiModels: setAiModels, setAlerts: setAlerts, setAskQuestion: setAskQuestion, setBackupBusy: setBackupBusy, setCHost: setCHost, setCerts: setCerts, setChBusy: setChBusy, setChannelForm: setChannelForm, setChannels: setChannels, setChatNotice: setChatNotice, setCleanBackupFile: setCleanBackupFile, setCleanBusyHost: setCleanBusyHost, setCleanPreview: setCleanPreview, setCleanRunBusy: setCleanRunBusy, setCleanSel: setCleanSel, setConfig: setConfig, setConsoleCmd: setConsoleCmd, setDetailHost: setDetailHost, setDetailTab: setDetailTab, setDiag: setDiag, setEditName: setEditName, setError: setError, setFileState: setFileState, setForm: setForm, setHealth: setHealth, setHistDiff: setHistDiff, setHistList: setHistList, setHistPath: setHistPath, setHostCtx: setHostCtx, setLogRequest: setLogRequest, setLogUsageData: setLogUsageData, setMaintenanceUi: setMaintenanceUi, setMaintenanceUntil: setMaintenanceUntil, setMonBusy: setMonBusy, setMonDialog: setMonDialog, setMonEditId: setMonEditId, setMonForm: setMonForm, setMonitors: setMonitors, setNotice: setNotice, setOpBusy: setOpBusy, setOpOut: setOpOut, setP2Busy: setP2Busy, setQuickText: setQuickText, setServices: setServices, setSimpleCtx: setSimpleCtx, setSimpleMonitors: setSimpleMonitors, setSimpleNotice: setSimpleNotice, setTab: setTab, setTemplateId: setTemplateId, setTemplates: setTemplates, setTerm: setTerm, setUiMode: setUiMode, showDiff: showDiff, simpleCtx: simpleCtx, simpleHostState: simpleHostState, simpleMonitors: simpleMonitors, simpleNotice: simpleNotice, startEdit: startEdit, statusOf: statusOf, suggestionFor: suggestionFor, switchMode: switchMode, tab: tab, templateId: templateId, templates: templates, term: term, testChannelUi: testChannelUi, testHost: testHost, testMonitor: testMonitor, timeoutFor: timeoutFor, trackJob: trackJob, uiMode: uiMode }))
+        ? ({ monitor: h(MonitorTab, { hosts, detailHost, detailTab, loadingMap, markLoading, setError }), config: h(ConfigTab, { busy, cHost, detailHost, histDiff, histList, histPath, hosts, inv, loadHistory, loadInv, monitorSuggestions, monitors, opBusy, restoreVersion, sectionList, services, setCHost, setHistPath, showDiff }), apps: h(AppsTab, { addSuggestions, busy, cHost, config, confirmDialog, detailHost, doAction, fileState, hosts, inv, loadInv, monBusy, monitorSuggestions, openFile, output, saveFile, setError, setCHost, setDetailTab, setFileState, setLogRequest }), logs: h(LogsTab, { host: cHost || hosts[0]?.name, notice, logRequest, picker: detailHost ? null : hostPicker(hosts, cHost, setCHost), setError, setNotice, timeoutFor, onInventoryRefresh: loadInv, config, logUsageData, loadLogUsage, openCleanPreview, cleanBusyHost, cleanRunBusy, backupBusy }), files: h(FilesTab, { host: cHost || hosts[0]?.name, picker: detailHost ? null : hostPicker(hosts, cHost, setCHost), setError, setNotice, confirmDialog, timeoutFor }), terminal: h(TerminalTab, { host: cHost || hosts[0]?.name, picker: detailHost ? null : hostPicker(hosts, cHost, setCHost), term, setTerm, openTerm, closeTerm, busy, aiMode, aiDraft, quickCommands, termKey, sendKey, focusTerm, generateCommand, runGenerated, aiResult, setAiResult, aiIntent, setAiIntent, aiBusy, setAiMode, setAiDraft, askLog, error, output, consoleCmd, setConsoleCmd, consoleOut, consoleHistory, runConsole }), backups: h(BackupsTab, { host: dhost(), confirmDialog, trackJob, setError, refreshTick }), cron: h(CronTab, { host: dhost(), setError, loadingMap, markLoading, refreshTick }), deploy: h(DeployTab, { host: dhost(), trackJob, setError, loadingMap, refreshTick }) }[detailTab] || h(HostDetailTab, { ackAlert: ackAlert, ackMonitorUi: ackMonitorUi, addHost: addHost, addSuggestions: addSuggestions, adding: adding, aiBusy: aiBusy, aiDraft: aiDraft, aiIntent: aiIntent, aiMode: aiMode, aiModels: aiModels, aiResult: aiResult, alerts: alerts, applyTemplateUi: applyTemplateUi, askAi: askAi, askBusy: askBusy, askHost: askHost, askLog: askLog, askQuestion: askQuestion, audit: audit, backupBusy: backupBusy, backupSelected: backupSelected, busy: busy, cHost: cHost, certs: certs, chBusy: chBusy, channelForm: channelForm, channels: channels, chatNotice: chatNotice, cleanBackupFile: cleanBackupFile, cleanBusyHost: cleanBusyHost, cleanPreview: cleanPreview, cleanRunBusy: cleanRunBusy, cleanSel: cleanSel, cleanupHost: cleanupHost, closeTerm: closeTerm, config: config, confirmClean: confirmClean, confirmDialog: confirmDialog, conns: conns, consoleCmd: consoleCmd, consoleHistory: consoleHistory, consoleOut: consoleOut, copyDiagnostics: copyDiagnostics, copyReport: copyReport, copyText: copyText, countOf: countOf, createServiceUi: createServiceUi, detailHost: detailHost, detailTab: detailTab, dhost: dhost, diag: diag, diagnoseMonitorUi: diagnoseMonitorUi, diagnosticsText: diagnosticsText, doAction: doAction, downloadBackup: downloadBackup, editMonitor: editMonitor, editName: editName, error: error, fileState: fileState, focusTerm: focusTerm, form: form, generateCommand: generateCommand, health: health, histDiff: histDiff, histList: histList, histPath: histPath, hosts: hosts, info: info, installKeyOn: installKeyOn, inv: inv, loadBase: loadBase, loadCerts: loadCerts, loadChannels: loadChannels, loadHealth: loadHealth, loadHistory: loadHistory, loadInv: loadInv, loadLogUsage: loadLogUsage, loadMaintenance: loadMaintenance, loadMonitors: loadMonitors, loadServicesUi: loadServicesUi, loadTemplatesUi: loadTemplatesUi, loadingMap: loadingMap, logRequest: logRequest, logUsageData: logUsageData, maintenanceUntil: maintenanceUntil, markLoading: markLoading, metricBox: metricBox, monBusy: monBusy, monEditId: monEditId, monForm: monForm, monitorSuggestions: monitorSuggestions, monitors: monitors, notice: notice, opBusy: opBusy, opOut: opOut, openCleanPreview: openCleanPreview, openFile: openFile, openHost: openHost, openTerm: openTerm, output: output, overview: overview, p2Busy: p2Busy, quickText: quickText, recheckHost: recheckHost, recheckOne: recheckOne, refreshTick: refreshTick, removeChannelUi: removeChannelUi, removeHost: removeHost, removeMonitor: removeMonitor, removeServiceUi: removeServiceUi, removeTemplateUi: removeTemplateUi, renewCertsNow: renewCertsNow, restartWebFor: restartWebFor, restoreVersion: restoreVersion, runConsole: runConsole, runGenerated: runGenerated, runNeedsConfirm: runNeedsConfirm, saveAsTemplate: saveAsTemplate, saveChannel: saveChannel, saveConfig: saveConfig, saveFile: saveFile, saveMonitor: saveMonitor, sectionList: sectionList, selectedLogPaths: selectedLogPaths, sendKey: sendKey, services: services, setAdding: setAdding, setAiDraft: setAiDraft, setAiIntent: setAiIntent, setAiMode: setAiMode, setAiModels: setAiModels, setAlerts: setAlerts, setAskQuestion: setAskQuestion, setBackupBusy: setBackupBusy, setCHost: setCHost, setCerts: setCerts, setChBusy: setChBusy, setChannelForm: setChannelForm, setChannels: setChannels, setChatNotice: setChatNotice, setCleanBackupFile: setCleanBackupFile, setCleanBusyHost: setCleanBusyHost, setCleanPreview: setCleanPreview, setCleanRunBusy: setCleanRunBusy, setCleanSel: setCleanSel, setConfig: setConfig, setConsoleCmd: setConsoleCmd, setDetailHost: setDetailHost, setDetailTab: setDetailTab, setDiag: setDiag, setEditName: setEditName, setError: setError, setFileState: setFileState, setForm: setForm, setHealth: setHealth, setHistDiff: setHistDiff, setHistList: setHistList, setHistPath: setHistPath, setHostCtx: setHostCtx, setLogRequest: setLogRequest, setLogUsageData: setLogUsageData, setMaintenanceUi: setMaintenanceUi, setMaintenanceUntil: setMaintenanceUntil, setMonBusy: setMonBusy, setMonDialog: setMonDialog, setMonEditId: setMonEditId, setMonForm: setMonForm, setMonitors: setMonitors, setNotice: setNotice, setOpBusy: setOpBusy, setOpOut: setOpOut, setP2Busy: setP2Busy, setQuickText: setQuickText, setServices: setServices, setSimpleCtx: setSimpleCtx, setSimpleMonitors: setSimpleMonitors, setSimpleNotice: setSimpleNotice, setTab: setTab, setTemplateId: setTemplateId, setTemplates: setTemplates, setTerm: setTerm, setUiMode: setUiMode, showDiff: showDiff, simpleCtx: simpleCtx, simpleHostState: simpleHostState, simpleMonitors: simpleMonitors, simpleNotice: simpleNotice, startEdit: startEdit, statusOf: statusOf, suggestionFor: suggestionFor, switchMode: switchMode, tab: tab, templateId: templateId, templates: templates, term: term, testChannelUi: testChannelUi, testHost: testHost, testMonitor: testMonitor, timeoutFor: timeoutFor, trackJob: trackJob, uiMode: uiMode }))
         : null
 
       const topTabs = [[0, T.tabs[0]], [1, T.tabs[8]], [2, T.tabs[9]]]

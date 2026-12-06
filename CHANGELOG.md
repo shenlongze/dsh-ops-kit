@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.8 — 2026-12-06
+
+- 修复拆分后组件缺失的变量：文件页 `timeoutFor`、终端页 `setAiResult`、
+  助手页 `hostPicker`，以及文件页丢失的 `sizeText` / 共享的 `downloadFile`。
+- 诊断卡片抽成 `renderDiagCard`，概览页与主机详情页共用，详情页不再报
+  `diagView is not defined`。
+- 控制台执行命令使用正确的主机名（`cHost || hosts[0]`）。
+- 新增静态作用域测试（acorn + eslint-scope）：
+  - 全文件不允许存在解析不到的标识符（浏览器全局已白名单）
+  - 组件不允许使用 Panel 作用域变量却不作为 props 传入
+  测试 27 → 29 项。
+
 ## 0.4.7 — 2026-12-06
 
 - **应用名称友好化**：systemd 服务读取 `Description`（`bookpad.service` → 它自己声明的名字），
