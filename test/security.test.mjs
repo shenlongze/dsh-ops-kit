@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { __test } from '../index.js'
 
-const { q, clip, pickHost, safeUnit, classifyCommand, fileAllowed, fsSafePath, logSafePath, jobSnapshot } = __test
+const { q, clip, pickHost, safeUnit, classifyCommand, fileAllowed, fsSafePath, logSafePath, jobSnapshot, friendlyUnit, appKey } = __test
 
 test('q() 用单引号包裹，内嵌单引号被转义', () => {
   assert.equal(q("a'b"), "'a'\\''b'")
@@ -104,4 +104,17 @@ test('jobSnapshot 输出结构稳定且裁剪输出', () => {
   assert.equal(snap.status, 'done')
   assert.ok(snap.output.includes('字符已省略'))
   assert.deepEqual(snap.result, { ok: true })
+})
+
+test('friendlyUnit 用 Description，缺省回退到清洗后的 unit 名', () => {
+  assert.equal(friendlyUnit('nginx.service', ''), '网站服务（Nginx）')
+  assert.equal(friendlyUnit('mysqld.service', 'MySQL Server'), '数据库（MySQL）')
+  assert.equal(friendlyUnit('bookpad.service', 'Bookpad API'), 'Bookpad API')
+  assert.equal(friendlyUnit('scorepocket.service', ''), 'scorepocket')
+  assert.equal(friendlyUnit('site_total.service', ''), 'site total')
+})
+
+test('appKey 稳定且带类型前缀', () => {
+  assert.equal(appKey('service', 'nginx.service'), 'service:nginx.service')
+  assert.equal(appKey('java', 'score-pocket'), 'java:score-pocket')
 })

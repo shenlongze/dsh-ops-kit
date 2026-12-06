@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.7 — 2026-12-06
+
+- **应用名称友好化**：systemd 服务读取 `Description`（`bookpad.service` → 它自己声明的名字），
+  常见服务映射成中文（nginx → 网站服务（Nginx）），Java 进程显示 jar 名或主类名，
+  不再是一排 `java pid 1350503`。
+- **支持别名**：应用行新增「别名」按钮，起个好记的名字（如「订单服务」），
+  存在 `$DSH_HOME/ops-kit/aliases.json`，按主机隔离；留空恢复默认。
+- 建议监控的标签也使用别名/友好名。
+- 新增接口：`GET /ops-kit/api/aliases?host=`、`POST /ops-kit/api/aliases`。
+- 测试 25 → 27 项（friendlyUnit / appKey）。
+
 ## 0.4.6 — 2026-12-06
 
 - **应用页对小白友好**：建议监控只列业务程序（nginx / mysql / redis / 自建

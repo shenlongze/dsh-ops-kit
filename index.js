@@ -798,6 +798,26 @@ function createApiHandler({ connection } = {}) {
         return
       }
 
+      if (route === 'aliases' && method === 'GET') {
+        const cfg = pickHost(await loadHosts(), url.searchParams.get('host') ?? undefined)
+        sendJson(res, 200, { host: cfg.name, aliases: await loadAliases(cfg.name) })
+        return
+      }
+
+      if (route === 'aliases' && method === 'POST') {
+        const body = (await readBody(req)) || {}
+        const cfg = pickHost(await loadHosts(), body.host)
+        const key = String(body.key ?? '').trim()
+        if (!key) { sendJson(res, 400, { error: 'key is required' }); return }
+        const aliases = { ...(await loadAliases(cfg.name)) }
+        const value = String(body.alias ?? '').trim().slice(0, 40)
+        if (value) aliases[key] = value
+        else delete aliases[key]
+        await saveAliases(cfg.name, aliases)
+        sendJson(res, 200, { host: cfg.name, aliases })
+        return
+      }
+
       if (route === 'discover' && method === 'POST') {
         const body = (await readBody(req)) || {}
         const cfg = pickHost(await loadHosts(), body.host)
@@ -1790,7 +1810,7 @@ async function sampleAllMetrics() {
 
 const INVENTORY_COMMAND = [
   'echo "## ports"; (ss -lntp 2>/dev/null || netstat -lnt 2>/dev/null) | head -40',
-  'echo "## services"; systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk \'{print $1}\' | head -40',
+  'echo "## services"; for u in $(systemctl list-units --type=service --state=running --no-legend --no-pager 2>/dev/null | awk \'{print $1}\' | head -40); do echo "$u|$(systemctl show -p Description --value "$u" 2>/dev/null | head -1)"; done',
   'echo "## docker"; docker ps -a --format "{{.Names}}\\t{{.Status}}\\t{{.Ports}}" 2>/dev/null | head -30',
   'echo "## nginx"; (nginx -T 2>/dev/null | grep -E "^\\s*(server_name|listen|root)" | head -40)',
   'echo "## java"; ps -eo pid,etime,cmd 2>/dev/null | grep -E "[j]ava" | head -12',
@@ -1811,6 +1831,56 @@ function sectionsOf(text) {
 }
 
 /** Read-only inventory: ports, services, containers, nginx sites, java, cron, mounts. */
+
+const FRIENDLY_UNIT = {
+  'nginx.service': '网站服务（Nginx）',
+  'mysqld.service': '数据库（MySQL）',
+  'mysql.service': '数据库（MySQL）',
+  'redis.service': '缓存（Redis）',
+  'docker.service': '容器引擎（Docker）',
+  'postgresql.service': '数据库（PostgreSQL）',
+  'php-fpm.service': 'PHP 服务',
+  'sshd.service': '远程登录',
+  'crond.service': '定时任务',
+  'firewalld.service': '防火墙',
+}
+
+/** systemd Description 通常很友好；没有就用 unit 名清洗一下。 */
+function friendlyUnit(unit, description) {
+  const key = String(unit || '')
+  if (FRIENDLY_UNIT[key]) return FRIENDLY_UNIT[key]
+  const text = String(description || '').trim()
+  if (text && !/^(LSB:|systemd|Systemd|D-Bus|dconf)/i.test(text)) return text
+  const base = key.replace(/\.service$/i, '').replace(/@.*$/, '').replace(/[_-]+/g, ' ')
+  return base.trim() || key
+}
+
+function appKey(kind, name) {
+  return `${kind}:${name}`
+}
+
+function aliasesFile() {
+  return join(kitDir(), 'aliases.json')
+}
+
+async function loadAliases(host) {
+  try {
+    const all = JSON.parse(await readFile(aliasesFile(), 'utf8'))
+    return (all && all[host] && typeof all[host] === 'object') ? all[host] : {}
+  } catch {
+    return {}
+  }
+}
+
+async function saveAliases(host, aliases) {
+  let all = {}
+  try { all = JSON.parse(await readFile(aliasesFile(), 'utf8')) || {} } catch { all = {} }
+  all[host] = aliases && typeof aliases === 'object' ? aliases : {}
+  await mkdir(kitDir(), { recursive: true })
+  await writeFile(aliasesFile(), JSON.stringify(all, null, 2) + '\n', 'utf8')
+  return all[host]
+}
+
 async function discover(cfg) {
   const result = await ssh(cfg, INVENTORY_COMMAND, 30_000)
   const text = result.ok ? result.stdout : ''
@@ -1820,10 +1890,19 @@ async function discover(cfg) {
     const [name, status, ports] = line.split('\t')
     return { name, status: status || '', ports: ports || '' }
   })
-  const services = lines('services')
+  const serviceRows = lines('services').map(line => {
+    const [unit, ...rest] = line.split('|')
+    return { unit: String(unit || '').trim(), description: rest.join('|').trim() }
+  }).filter(row => row.unit)
+  const services = serviceRows.map(row => row.unit)
+  const serviceDesc = Object.fromEntries(serviceRows.filter(row => row.description).map(row => [row.unit, row.description]))
   const java = lines('java').map(line => {
     const match = line.match(/^(\d+)\s+(\S+)\s+(.*)$/)
-    return match ? { pid: match[1], uptime: match[2], cmd: match[3].slice(0, 160) } : { pid: '', uptime: '', cmd: line.slice(0, 160) }
+    const row = match ? { pid: match[1], uptime: match[2], cmd: match[3].slice(0, 240) } : { pid: '', uptime: '', cmd: line.slice(0, 240) }
+    const jarMatch = String(row.cmd).match(/-jar\s+(\S+)/)
+    const jar = jarMatch ? jarMatch[1].split('/').pop().replace(/\.jar$/i, '') : ''
+    const main = jar ? '' : String(row.cmd).split(/\s+/).filter(Boolean).pop() || ''
+    return { ...row, jar, main: main && /\./.test(main) ? main.split('.').pop() : '' }
   })
   const nginx = lines('nginx')
   const unitPaths = Object.fromEntries(lines('units').map(line => {
@@ -1837,12 +1916,24 @@ async function discover(cfg) {
     return unitPaths[unit] || null
   }
   const apps = [
-    ...docker.map(row => ({ kind: 'docker', name: row.name, status: row.status, ports: row.ports, config: null })),
+    ...docker.map(row => ({ kind: 'docker', name: row.name, display: row.name, key: appKey('docker', row.name), status: row.status, ports: row.ports, config: null })),
     ...services.filter(name => !/^(systemd-|dbus|cron|crond|sshd|rsyslog|polkit|NetworkManager|auditd|tuned|chronyd|irqbalance|atd|rngd|rpcbind|gssproxy|firewalld|BT-FirewallServices|aegis|aliyun|cloudmonitor|getty|serial-getty|user@|postfix)/.test(name))
-      .map(name => ({ kind: 'service', name, status: 'running', ports: '', config: configFor(name) })),
-    ...java.map(row => ({ kind: 'java', name: `java pid ${row.pid}`, status: row.uptime, ports: '', config: null,
-      pid: row.pid, jar: String(row.cmd || '').replace(/^.*-jar\s+/, '').replace(/\s.*$/, '').replace(/^.*\//, '') })),
+      .map(name => ({
+        kind: 'service', name, key: appKey('service', name), status: 'running', ports: '', config: configFor(name),
+        description: serviceDesc[name] || '', display: friendlyUnit(name, serviceDesc[name]),
+      })),
+    ...java.map(row => {
+      const label = row.jar ? row.jar.replace(/\.jar$/i, '') : (row.main || `java ${row.pid}`)
+      return {
+        kind: 'java', name: `java pid ${row.pid}`, key: appKey('java', row.jar || row.main || `pid${row.pid}`),
+        display: label, status: row.uptime, ports: '', config: null, pid: row.pid, jar: row.jar || '', main: row.main || '',
+      }
+    }),
   ]
+  const aliases = await loadAliases(cfg.name)
+  for (const app of apps) {
+    if (aliases[app.key]) app.alias = aliases[app.key]
+  }
   const portRows = lines('ports').filter(line => /^LISTEN/.test(line)).map(line => {
     const portMatch = line.match(/(?:\d{1,3}\.){3}\d{1,3}:(\d+)|\*:(\d+)|:(\d+)\s/)
     const port = portMatch ? Number(portMatch[1] || portMatch[2] || portMatch[3]) : null
@@ -5169,6 +5260,8 @@ export function apply(ctx) {
 /** Internals for the test suite; not part of the plugin API. */
 export const __test = {
   q,
+  friendlyUnit,
+  appKey,
   clip,
   pickHost,
   safeUnit,
