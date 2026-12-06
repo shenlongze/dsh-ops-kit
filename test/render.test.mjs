@@ -236,9 +236,37 @@ test('HostDetailTab 用真实 props 可以渲染', { skip: !React && 'react 未�
   obj.hosts = [{ name: 'web-1' }]
   obj.detailHost = 'web-1'
   obj.detailTab = 'summary'
-  obj.monitors = []
-  obj.services = []
+  obj.monitors = [{ id: 'm1', type: 'http', target: 'https://example.com', label: 'site', lastOk: true, last: { ok: true, detail: 'HTTP 200', at: new Date().toISOString() } }]
+  obj.services = [{ id: 's1', name: 'web', level: 'ok', members: [], detail: 'running' }]
+  obj.certs = [{ domain: 'example.com', daysLeft: 30, notAfter: '2026-12-31' }]
+  obj.health = { score: 96, level: 'ok', issues: [] }
+  obj.info = { version: '0.4.4', platform: 'linux' }
+  obj.templates = [{ id: 't1', name: 'web', items: [] }]
+  obj.channels = [{ id: 'c1', type: 'feishu', name: 'ops', url: 'https://example.com/hook' }]
+  obj.alerts = [{ at: new Date().toISOString(), level: 'warning', host: 'web-1', message: 'disk 80%' }]
+  obj.maintenanceUntil = null
   obj.hosts = [{ name: 'web-1' }]
   const html = ReactDOMServer.renderToStaticMarkup(React.createElement(result.__test.HostDetailTab, obj))
   assert.match(html, /ops-card/)
+})
+
+test('Panel 不引用已拆出的 view，HostDetail 调用只用 Panel 作用域内的名字', () => {
+  const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const start = source.indexOf('    function Panel() {')
+  const end = source.indexOf('    function PanelRoot()')
+  const panel = source.slice(start, end)
+  assert.ok(!/\bhostDetailView\b/.test(panel), 'Panel 不应再引用 hostDetailView')
+  assert.ok(!/\boverviewView\b/.test(panel), 'Panel 不应再引用 overviewView')
+  const declared = new Set()
+  for (const m of panel.matchAll(/const \[(\w+), (set\w+)\]/g)) { declared.add(m[1]); declared.add(m[2]) }
+  for (const m of panel.matchAll(/^      const (\w+) = /gm)) declared.add(m[1])
+  for (const m of panel.matchAll(/^      function (\w+)/gm)) declared.add(m[1])
+  const hook = panel.match(/const \{([^}]+)\} = useAiSession/)
+  if (hook) for (const n of hook[1].split(',')) declared.add(n.trim())
+  const call = panel.match(/h\(HostDetailTab, \{([\s\S]*?)\}\)\)/)
+  assert.ok(call, '应能找到 HostDetailTab 调用')
+  const keys = new Set()
+  for (const m of call[1].matchAll(/([A-Za-z_$][\w$]*)\s*:/g)) keys.add(m[1])
+  const missing = [...keys].filter(k => k !== 'HostDetailTab' && !declared.has(k))
+  assert.deepEqual(missing, [], 'HostDetail 调用引用了未声明的名字: ' + missing.join(', '))
 })

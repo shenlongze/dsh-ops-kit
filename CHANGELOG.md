@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.4 — 2026-12-06
+
+- 修复 0.4.3 拆分后的运行时错误：`subBody` 仍引用已搬走的 `hostDetailView`，
+  打开主机详情页时面板显示「渲染失败」。改为走 `HostDetailTab` 兜底。
+- 主机详情调用的 props 过滤为 Panel 作用域内真实存在的名字
+  （移除了误传的 `created / skipped / monitorLevel / levelDot`）。
+- 新增守卫测试：静态检查 Panel 不再引用已拆出的 view，且 `HostDetailTab`
+  调用的每个 key 都在 Panel 作用域内声明。
+- 测试 22 → 23 项。
+
 ## 0.4.3 — 2026-12-06
 
 代码结构与文案的一轮整理。
