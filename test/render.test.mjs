@@ -293,3 +293,19 @@ test('Panel 带主机时每个详情子页都能渲染', { skip: !React && 'reac
   }
   assert.deepEqual(failures, [], failures.join('\n'))
 })
+
+test('建议监控只认业务服务', { skip: !React && 'react 未安装' }, () => {
+  const definition = loadClient()
+  const result = definition.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unknown module ' + name
+    )
+  })
+  const isBusiness = result.__test.isBusinessService
+  for (const name of ['nginx.service', 'mysqld.service', 'redis.service', 'bookpad.service']) {
+    assert.equal(isBusiness(name), true, name + ' 应算业务服务')
+  }
+  for (const name of ['dbus.service', 'getty@tty1.service', 'gssproxy.service', 'aegis.service', 'chronyd.service', 'BT-FirewallServices.service']) {
+    assert.equal(isBusiness(name), false, name + ' 不应算业务服务')
+  }
+})

@@ -697,6 +697,19 @@ window.__ModuleLoader__.load({
       }, host.name)))
 
     /** 监控：CPU/内存/磁盘/网络/IO 曲线；自己加载采样，不牵动其它 tab。 */
+    /** 只有这类 unit 值得推荐给普通用户；dbus/getty/gssproxy 等系统服务不提示。 */
+    const BUSINESS_SERVICE = /(nginx|apache|httpd|mysql|mariadb|postgres|redis|mongo|elasticsearch|php|java|tomcat|node|pm2|gunicorn|uwsgi|docker|containerd|supervisor|frp|traefik|caddy|haproxy|kafka|rabbit|memcached|minio|baota)/i
+    const BUSINESS_PORTS = new Set([80, 443, 3000, 3306, 5432, 6379, 8000, 8080, 8443, 9000, 9200, 27017])
+    /** 操作系统自带的服务：默认不推荐、不打扰用户。其余 unit 视为业务程序。 */
+    const SYSTEM_UNIT = /^(dbus|dbus-|getty|gssproxy|chronyd|cloudmonitor|aegis|aliyun|atd|crond|cron|firewalld|sshd|systemd|polkit|udisks|accounts-daemon|networkmanager|wpa_supplicant|rpc|rpcbind|irqbalance|rsyslog|auditd|tuned|kdump|kmod|bluetooth|avahi|cups|modemmanager|thermald|upower|multipathd|lvm2|dracut|nscd|sssd|oddjob|certmonger|abrt|packagekit|serial-getty|console-getty|user@|postfix|nfs|iscsid|iscsi|target|kubelet|bt-|baota|bt_tool)/i
+
+    function isBusinessService(name) {
+      const unit = String(name || '').toLowerCase().replace(/\.service$/, '')
+      if (!unit) return false
+      if (BUSINESS_SERVICE.test(unit)) return true
+      return !SYSTEM_UNIT.test(unit)
+    }
+
     function MonitorTab({ hosts, detailHost, detailTab, loadingMap, markLoading, setError }) {
       const [mHost, setMHost] = React.useState('')
       const [mHours, setMHours] = React.useState(6)
@@ -2184,13 +2197,17 @@ window.__ModuleLoader__.load({
           h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void loadInv(cHost || hosts[0]?.name, true) } }, busy === 'scan' ? T.rescanning : T.rescan)),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' },
-            h('span', null, T.suggest, h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, String(monitorSuggestions.length))),
+            h('span', null, L('建议监控（只列业务程序）', 'Suggested monitors (business apps only)'),
+              h('span', { className: 'ops-chip', style: { marginLeft: '6px' } }, String(monitorSuggestions.length))),
             h('button', {
               className: 'ops-btn ops-btn-primary ops-btn-sm',
               disabled: monitorSuggestions.length === 0 || monBusy === 'suggest',
               onClick: () => { void addSuggestions(monitorSuggestions) },
             }, monBusy === 'suggest' ? T.reading : T.suggestAll)),
           h('div', { className: 'ops-card-b' },
+            h('p', { className: 'ops-sub', style: { margin: '0 0 8px' } },
+              L('只会列出 nginx、mysql、redis 这类业务程序；dbus、getty 等系统服务默认不出现，也不需要你管。',
+                'Only business apps such as nginx, mysql and redis are listed. System units (dbus, getty…) are left alone.')),
             monitorSuggestions.length === 0
               ? h('p', { className: 'ops-empty' }, T.suggestNone)
               : h('div', null, ...monitorSuggestions.slice(0, 12).map(item => h('div', {
@@ -2205,7 +2222,10 @@ window.__ModuleLoader__.load({
                   h('span', { style: { display: 'flex', justifyContent: 'flex-end' } },
                     h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void addSuggestions([item]) } }, T.suggestAdd))))))),
         h('div', { className: 'ops-card' },
-          h('div', { className: 'ops-card-h' }, h('span', null, T.tabs[3]), h('span', { className: 'ops-chip' }, String((inv?.apps || []).length))),
+          h('div', { className: 'ops-card-h' }, h('span', null, L('你的业务程序', 'Your apps')), h('span', { className: 'ops-chip' }, String((inv?.apps || []).length))),
+          h('p', { className: 'ops-sub', style: { margin: '8px 14px 0' } },
+            L('「日志」看运行记录；「重启」会中断服务几秒。系统自带的程序不在这里。',
+              'Logs shows recent output; Restart briefly interrupts the service. System units are not listed.')),
           (inv?.apps || []).length === 0 ? h('p', { className: 'ops-empty' }, T.empty)
             : h('div', { className: 'ops-list' }, ...(inv.apps || []).map(app => h('div', { key: app.kind + app.name, className: 'ops-row' },
                 h('span', null, h('span', { className: 'ops-chip', style: { marginRight: '6px' } }, app.kind), h('span', { className: 'ops-name' }, app.name)),
@@ -3255,11 +3275,12 @@ window.__ModuleLoader__.load({
         const items = []
         for (const row of inv.services || []) {
           const unit = String(row).trim().split(/\s+/)[0]
-          if (!unit) continue
+          if (!unit || !isBusinessService(unit)) continue
           items.push({ type: 'service', target: unit, label: serviceLabel(row) || unit })
         }
         for (const port of inv.portsParsed || []) {
           if (!port?.port) continue
+          if (!BUSINESS_PORTS.has(Number(port.port)) && !isBusinessService(port.process)) continue
           items.push({ type: 'port', target: `127.0.0.1:${port.port}`, label: `${port.process || L('端口', 'Port')} :${port.port}` })
         }
         for (const line of inv.nginx || []) {
@@ -4024,6 +4045,6 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL }, PanelRoot))
     }
 
-    return { isPlugin: true, inject: ['slots'], apply, __test: { PanelRoot, Panel, MonitorTab, BackupsTab, CronTab, DeployTab, FilesTab, LogsTab, AssistantTab, TerminalTab, SettingsTab, ConfigTab, AppsTab, OverviewTab, HostDetailTab, Chart } }
+    return { isPlugin: true, inject: ['slots'], apply, __test: { PanelRoot, Panel, isBusinessService, MonitorTab, BackupsTab, CronTab, DeployTab, FilesTab, LogsTab, AssistantTab, TerminalTab, SettingsTab, ConfigTab, AppsTab, OverviewTab, HostDetailTab, Chart } }
   },
 })
