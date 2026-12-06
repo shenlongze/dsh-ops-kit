@@ -391,16 +391,6 @@ window.__ModuleLoader__.load({
 .ops-copy:hover{color:var(--dsw-alias-text-primary,#e6e6e6)}
 .ops-progress{height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:6px}
 .ops-progress i{display:block;height:100%;background:var(--dsw-alias-accent,#4c8dff);transition:width .2s}
-.ops-logbox{width:100%;box-sizing:border-box;min-height:220px;max-height:58vh;overflow-y:auto;overflow-x:hidden;background:#0b0e11;border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
-.ops-busy{text-align:center;padding:26px 18px}
-.ops-spinner{width:26px;height:26px;margin:0 auto;border-radius:50%;border:3px solid var(--dsw-alias-border,#3a3f45);border-top-color:var(--dsw-alias-accent,#4c8dff);animation:ops-spin .8s linear infinite}
-@keyframes ops-spin{to{transform:rotate(360deg)}}
-.ops-log-fold{margin:2px 0 4px 10px;border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:11px;cursor:pointer;padding:0}
-.ops-log-fold:hover{color:var(--dsw-alias-accent,#4c8dff)}
-.ops-log-frames{border-left:2px solid var(--dsw-alias-border,#3a3f45);margin:2px 0 6px 12px;padding-left:10px;opacity:.8}
-.ops-log-err{color:#ff6b6b}
-.ops-log-warn{color:#e5b650}
-.ops-chart-tip{position:absolute;top:4px;background:var(--dsw-alias-surface,#1d2126);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:6px 8px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .ops-dot.warn{background:#f0b232}
 .ops-dot.unknown{background:#6b7280}
 .ops-fm{display:flex;gap:12px;align-items:flex-start}
@@ -426,6 +416,16 @@ window.__ModuleLoader__.load({
 .ops-modal-x{border:0;background:transparent;color:var(--dsw-alias-text-secondary,#9aa0a6);font-size:18px;cursor:pointer;line-height:1}
 .ops-modal-row{display:flex;gap:10px;font-size:13px;line-height:1.7;padding:3px 0}
 .ops-modal-row b{min-width:64px;color:var(--dsw-alias-text-secondary,#9aa0a6);font-weight:500}
+.ops-details{display:grid;gap:4px;margin:0 0 10px;font-size:12px}
+.ops-details>div{display:flex;gap:10px}
+.ops-details dt{min-width:64px;color:var(--dsw-alias-text-secondary,#9aa0a6);margin:0}
+.ops-details dd{margin:0;word-break:break-all}
+.ops-btn-danger{background:var(--dsw-alias-danger,#ff6b6b);border-color:var(--dsw-alias-danger,#ff6b6b);color:#fff}
+.ops-errbar{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--dsw-alias-danger,#ff6b6b);background:rgba(255,107,107,.08);border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.6}
+.ops-jobs{position:fixed;right:18px;bottom:18px;z-index:50;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 36px))}
+.ops-jobs-item{border:1px solid var(--dsw-alias-border,#3a3f45);background:var(--dsw-alias-surface,#1d2126);border-radius:10px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.ops-jobs-item.failed{border-color:var(--dsw-alias-danger,#ff6b6b)}
+.ops-spinner-sm{width:14px;height:14px;border-width:2px;margin:0;flex:none}
 .ops-result-ok{color:#3fbf7f;font-weight:600}
 .ops-result-bad{color:#ff6b6b;font-weight:600}
 .ops-composer{display:flex;gap:8px;align-items:flex-end;padding:10px 14px;border-top:1px solid var(--dsw-alias-border,#3a3f45)}
@@ -448,7 +448,10 @@ window.__ModuleLoader__.load({
         const text = await response.text()
         let body
         try { body = JSON.parse(text) } catch { body = { error: text.slice(0, 300) } }
-        if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`)
+        if (!response.ok) {
+          const hint = body?.hint ? `（${body.hint}）` : ''
+          throw new Error((body?.error || `HTTP ${response.status}`) + hint)
+        }
         return body
       } catch (e) {
         if (e && e.name === 'AbortError') throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}s）：服务器响应太慢，稍后重试`)
@@ -470,23 +473,41 @@ window.__ModuleLoader__.load({
         h('circle', { cx: 6.5, cy: 17, r: 0.9, fill: 'currentColor' }))
     }
 
-    const PORT_PURPOSE = {
-      22: '远程管理', 80: '网站', 443: '网站（加密）', 3306: '数据库 MySQL', 33060: '数据库 MySQL',
-      6379: '缓存 Redis', 8888: '宝塔面板', 8080: 'Java 服务', 25: '邮件', 111: '系统服务',
-      27017: '数据库 MongoDB', 5432: '数据库 PostgreSQL', 9200: '搜索 Elasticsearch',
-    }
-    const SERVICE_NAME = {
-      'nginx.service': '网站服务（Nginx）',
-      'mysqld.service': '数据库（MySQL）',
-      'redis.service': '缓存（Redis）',
-      'sshd.service': '远程登录',
-      'crond.service': '定时任务',
-      'firewalld.service': '防火墙',
-      'docker.service': '容器引擎',
-      'scorepocket.service': '业务应用',
-      'site_total.service': '业务应用',
-    }
-    const purposeOf = (row) => PORT_PURPOSE[row.port] || (row.process ? row.process : '未知')
+    const PORT_PURPOSE = zh
+      ? {
+          22: '远程管理', 80: '网站', 443: '网站（加密）', 3306: '数据库 MySQL', 33060: '数据库 MySQL',
+          6379: '缓存 Redis', 8888: '宝塔面板', 8080: 'Java 服务', 25: '邮件', 111: '系统服务',
+          27017: '数据库 MongoDB', 5432: '数据库 PostgreSQL', 9200: '搜索 Elasticsearch',
+        }
+      : {
+          22: 'Remote admin', 80: 'Web', 443: 'Web (TLS)', 3306: 'MySQL', 33060: 'MySQL',
+          6379: 'Redis', 8888: 'BT panel', 8080: 'Java service', 25: 'Mail', 111: 'rpcbind',
+          27017: 'MongoDB', 5432: 'PostgreSQL', 9200: 'Elasticsearch',
+        }
+    const SERVICE_NAME = zh
+      ? {
+          'nginx.service': '网站服务（Nginx）',
+          'mysqld.service': '数据库（MySQL）',
+          'redis.service': '缓存（Redis）',
+          'sshd.service': '远程登录',
+          'crond.service': '定时任务',
+          'firewalld.service': '防火墙',
+          'docker.service': '容器引擎',
+          'scorepocket.service': '业务应用',
+          'site_total.service': '业务应用',
+        }
+      : {
+          'nginx.service': 'Web (Nginx)',
+          'mysqld.service': 'Database (MySQL)',
+          'redis.service': 'Cache (Redis)',
+          'sshd.service': 'SSH',
+          'crond.service': 'Cron',
+          'firewalld.service': 'Firewall',
+          'docker.service': 'Docker',
+          'scorepocket.service': 'App',
+          'site_total.service': 'App',
+        }
+    const purposeOf = (row) => PORT_PURPOSE[row.port] || (row.process ? row.process : (zh ? '未知' : 'unknown'))
     const serviceLabel = (name) => SERVICE_NAME[name] || String(name).replace(/\.service$/, '')
 
     /** Strip ANSI escapes so a PTY stream reads as plain text in a <pre>. */
@@ -730,7 +751,7 @@ window.__ModuleLoader__.load({
       const [health, setHealth] = React.useState(null)
       const [certs, setCerts] = React.useState([])
       const [backups, setBackups] = React.useState([])
-      const [backupForm, setBackupForm] = React.useState({ type: 'mysql', database: '', path: '/etc/nginx', dir: '/home/backup', keep: 7 })
+      const [backupForm, setBackupForm] = React.useState({ type: 'mysql', database: '', user: 'root', password: '', path: '/etc/nginx', dir: '/home/backup', keep: 7 })
       const [cronJobs, setCronJobs] = React.useState([])
       const [cronForm, setCronForm] = React.useState({ frequency: 'daily', hour: '3', minute: '0', command: '' })
       const [deployJobs, setDeployJobs] = React.useState([])
@@ -755,6 +776,22 @@ window.__ModuleLoader__.load({
       const [fsFavs, setFsFavs] = React.useState({ favs: [], recents: [] })
       const [fsBusy, setFsBusy] = React.useState('')
       const [adding, setAdding] = React.useState(false)
+      const [confirmState, setConfirmState] = React.useState(null)
+      const [taskJobs, setTaskJobs] = React.useState([])
+      const taskJobsRef = React.useRef(taskJobs)
+      React.useEffect(() => { taskJobsRef.current = taskJobs }, [taskJobs])
+      const anyJobRunning = taskJobs.some(job => job.status === 'running')
+
+      /** Promise 版确认框，替代会阻塞渲染的 window.confirm。 */
+      const confirmDialog = React.useCallback((options = {}) => new Promise((resolve) => {
+        setConfirmState({ ...options, value: '', resolve })
+      }), [])
+
+      const trackJob = React.useCallback((snapshot) => {
+        if (!snapshot || !snapshot.id) return null
+        setTaskJobs(list => [...list.filter(job => job.id !== snapshot.id), { ...snapshot, title: snapshot.label || '任务' }])
+        return snapshot
+      }, [])
 
       const loadBase = React.useCallback(async () => {
         try {
@@ -773,6 +810,43 @@ window.__ModuleLoader__.load({
       }, [])
 
       React.useEffect(() => { void loadBase() }, [loadBase])
+
+      // 后台任务（备份/恢复/清理/发布）每 2 秒问一次进度，不阻塞界面。
+      React.useEffect(() => {
+        if (!anyJobRunning) return
+        let alive = true
+        const tick = async () => {
+          const running = taskJobsRef.current.filter(job => job.status === 'running')
+          for (const job of running) {
+            try {
+              const data = await api(`job?id=${encodeURIComponent(job.id)}`, {}, 15_000)
+              if (!alive) return
+              setTaskJobs(list => list.map(item => item.id === job.id ? { ...item, ...data } : item))
+              if (data.status === 'done') {
+                setNotice(`${job.label || '任务'} 已完成`)
+                if (job.kind === 'backup' || job.kind === 'restore') void loadBackups(job.host)
+                if (job.kind === 'deploy') void loadDeploys(job.host)
+              } else if (data.status === 'failed') {
+                setError(`${job.label || '任务'} 失败：${data.error || '未知错误'}`)
+              }
+            } catch { /* 下一轮再试 */ }
+          }
+        }
+        const timer = setInterval(() => { void tick() }, 2000)
+        return () => { alive = false; clearInterval(timer) }
+      }, [anyJobRunning])
+
+      React.useEffect(() => {
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return
+          if (confirmState) { confirmState.resolve(false); setConfirmState(null); return }
+          if (fsEdit) { setFsEdit(null); return }
+          if (fsPreview) { setFsPreview(null); return }
+          if (cleanPreview) { setCleanPreview(null); return }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [confirmState, fsEdit, fsPreview, cleanPreview])
 
       const timeoutFor = (kind) => {
         const sec = kind === 'scan'
@@ -816,7 +890,8 @@ window.__ModuleLoader__.load({
       }
 
       const killPid = async (pid) => {
-        if (!window.confirm(`${T.confirmKill} PID ${pid}`)) return
+        const ok = await confirmDialog({ title: T.end, message: `${T.confirmKill} PID ${pid}？`, danger: true })
+        if (!ok) return
         setBusy('kill:' + pid)
         try {
           const data = await api('kill', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, pid, signal: 'TERM', confirm: true }) }, timeoutFor('action'))
@@ -985,11 +1060,24 @@ window.__ModuleLoader__.load({
       }
 
       const fsDelete = async (path) => {
-        if (!window.confirm(`${T.confirmDel} ${path}`)) return
+        const ok = await confirmDialog({ title: T.fsDelete, message: `${T.confirmDel} ${path}？`, details: [{ k: '路径', v: path }], danger: true })
+        if (!ok) return
         setFsBusy('del:' + path)
         try {
           await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'delete', path, confirm: true }) }, timeoutFor('action'))
           await loadFiles(fsPath)
+        } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
+      }
+
+      const fsDeleteSelected = async () => {
+        const paths = selectedPaths()
+        if (!paths.length) return
+        const ok = await confirmDialog({ title: T.fsDelete, message: `${T.confirmDel} ${paths.length} 项？`, details: paths.slice(0, 8).map(item => ({ k: '路径', v: item })), danger: true })
+        if (!ok) return
+        setFsBusy('del')
+        try {
+          await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'delete', paths, confirm: true }) }, timeoutFor('action'))
+          setFsSelSet({}); setFsSel(null); await loadFiles(fsPath)
         } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') }
       }
 
@@ -1135,14 +1223,27 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
       }
 
-      const runConsole = async () => {
+      const runConsole = async (options = {}) => {
         const command = consoleCmd.trim()
         if (!command) return
         setBusy('console')
         try {
-          const data = await api('exec', { method: 'POST', body: JSON.stringify({ command, hosts: [cHost || hosts[0]?.name] }) }, timeoutFor('action'))
+          const payload = { command, hosts: [cHost || hosts[0]?.name] }
+          if (options.confirm) payload.confirm = true
+          const data = await api('exec', { method: 'POST', body: JSON.stringify(payload) }, timeoutFor('action'))
+          if (data?.needsConfirm) {
+            const ok = await confirmDialog({
+              title: '这条命令会改动服务器',
+              message: (data.reasons || []).join('；') || '命令可能造成不可逆的破坏，确认后才会执行。',
+              details: [{ k: '命令', v: command }],
+              okText: '仍然执行',
+              danger: true,
+            })
+            if (ok) await runConsole({ confirm: true })
+            return
+          }
           const row = (data.results || [])[0]
-          setConsoleOut(row ? (row.ok ? row.stdout || '(no output)' : `exit ${row.code}\n${row.stderr || ''}`) : 'no result')
+          setConsoleOut(row ? (row.ok ? row.stdout || '(no output)' : `exit ${row.code}\n${row.stderr || ''}${row.hint ? '\n\n建议：' + row.hint : ''}`) : 'no result')
           setConsoleHistory([command, ...consoleHistory.filter(item => item !== command)].slice(0, 20))
         } catch (e) { setConsoleOut(String(e.message || e)) } finally { setBusy('') }
       }
@@ -1312,25 +1413,33 @@ window.__ModuleLoader__.load({
       }, [detailHost, detailTab, cHost, hosts, loadInv])
 
       const doAction = async (kind, name, action, hostOverride) => {
-        if (action !== 'logs' && !window.confirm(`${action} ${name}?`)) return
+        if (action !== 'logs') {
+          const ok = await confirmDialog({ title: action === 'restart' ? T.restart : action, message: `${T.end} ${name}？`, details: [{ k: T.name, v: name }, { k: '动作', v: action }], danger: true })
+          if (!ok) return
+        }
         const key = `act:${kind}:${name}:${action}`
         setBusy(key)
         setOutput(action === 'logs' ? T.reading : '…')
         try {
           const data = await api('app', { method: 'POST', body: JSON.stringify({ host: hostOverride || cHost || hosts[0]?.name, kind, name, action, confirm: true }) }, timeoutFor('action'))
-          setOutput(data.ok ? (data.stdout || data.stderr || 'ok') : (data.stderr || 'failed'))
+          setOutput(data.ok ? (data.stdout || data.stderr || 'ok') : `${data.stderr || 'failed'}${data.hint ? '\n\n建议：' + data.hint : ''}`)
         } catch (e) { setOutput(String(e.message || e)) } finally { setBusy('') }
       }
 
       const cleanupHost = async (name) => {
-        if (!window.confirm(`${T.cleanup}：${name}\n${T.cleanDetail || ''}`)) return
-        setBusy('clean:' + name)
+        const ok = await confirmDialog({ title: T.cleanup, message: T.cleanDetail || `${T.cleanup}：${name}`, details: [{ k: T.name, v: name }], danger: true })
+        if (!ok) return
         try {
-          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: name, confirm: true }) }, timeoutFor('action') * 2)
-          setNotice(data.ok ? `${T.freed} ${data.before}% → ${data.after}%` : (data.error || 'failed'))
-          if (uiMode === 'simple') setHostCtx(name, { phase: data.ok ? 'ok' : 'fail', message: data.ok ? `磁盘已从 ${data.before}% 降到 ${data.after}%` : (data.error || T.stillBad) })
+          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: name, confirm: true }) }, 30_000)
+          if (data?.job) {
+            trackJob(data.job)
+            setNotice('清理已在后台开始，完成后会提示')
+          } else {
+            setNotice(data.ok ? `${T.freed} ${data.before}% → ${data.after}%` : (data.error || 'failed'))
+            if (uiMode === 'simple') setHostCtx(name, { phase: data.ok ? 'ok' : 'fail', message: data.ok ? `磁盘已从 ${data.before}% 降到 ${data.after}%` : (data.error || T.stillBad) })
+          }
           setTimeout(() => setNotice(''), 4000)
-        } catch (e) { setError(String(e.message || e)) } finally { setBusy('') }
+        } catch (e) { setError(String(e.message || e)) }
       }
 
       const openFile = async (path, appName) => {
@@ -1343,7 +1452,8 @@ window.__ModuleLoader__.load({
 
       const saveFile = async () => {
         if (!fileState) return
-        if (!window.confirm(`${T.saveFile}: ${fileState.path}?`)) return
+        const ok = await confirmDialog({ title: T.saveFile, message: T.editHint, details: [{ k: '文件', v: fileState.path }] })
+        if (!ok) return
         setFileState({ ...fileState, busy: true })
         try {
           const data = await api('file', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, path: fileState.path, content: fileState.content, confirm: true }) }, timeoutFor('action') * 2)
@@ -1392,7 +1502,8 @@ window.__ModuleLoader__.load({
       }
 
       const removeHost = async (name) => {
-        if (!window.confirm(`remove ${name}?`)) return
+        const ok = await confirmDialog({ title: T.remove, message: `${T.remove} ${name}？`, details: [{ k: T.name, v: name }], danger: true })
+        if (!ok) return
         try { await api('hosts', { method: 'POST', body: JSON.stringify({ action: 'remove', name }) }); await loadBase() }
         catch (e) { setError(String(e.message || e)) }
       }
@@ -1669,7 +1780,8 @@ window.__ModuleLoader__.load({
           setNotice(T.contactDev)
           return
         }
-        if (!window.confirm(`${T.actionRestartWeb}？\n${T.actionRestartHint}`)) return
+        const ok = await confirmDialog({ title: T.actionRestartWeb, message: T.actionRestartHint, danger: true })
+        if (!ok) return
         setHostCtx(host.name, { phase: 'restarting', message: T.restarting })
         try {
           await api('service', { method: 'POST', body: JSON.stringify({ host: host.name, service: monitor.target, action: 'restart', confirm: true }) }, timeoutFor('action'))
@@ -2174,24 +2286,33 @@ window.__ModuleLoader__.load({
         try {
           const paths = selectedLogPaths()
           if (!paths.length && !cleanSel.journal) { setError(T.cleanNothingSelected); return }
-          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: cleanPreview.host, confirm: true, paths, includeJournal: cleanSel.journal }) }, timeoutFor('action') * 3)
-          setNotice(T.logCleanResult.replace('{0}', data.freedMb ?? 0).replace('{1}', data.before ?? '?').replace('{2}', data.after ?? '?'))
+          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: cleanPreview.host, confirm: true, paths, includeJournal: cleanSel.journal }) }, 30_000)
+          if (data?.job) {
+            trackJob(data.job)
+            setNotice('清理已在后台开始，完成后会提示')
+          } else {
+            setNotice(T.logCleanResult.replace('{0}', data.freedMb ?? 0).replace('{1}', data.before ?? '?').replace('{2}', data.after ?? '?'))
+          }
           setTimeout(() => setNotice(''), 5000)
           setCleanPreview(null)
-          await loadLogUsage()
         } catch (e) { setError(String(e.message || e)) } finally { setCleanRunBusy(false) }
       }
 
       const cleanByPolicy = async () => {
         const keep = Number(config.logKeepDays) || 7
         const journal = Number(config.logJournalMb) || 200
-        if (!window.confirm(`${T.logCleanNow}？\n${T.logPolicy.replace('{0}', keep).replace('{1}', journal)}`)) return
+        const ok = await confirmDialog({ title: T.logCleanNow, message: T.logPolicy.replace('{0}', keep).replace('{1}', journal), details: [{ k: '保留天数', v: `${keep} 天` }, { k: 'journal 上限', v: `${journal} MB` }], danger: true })
+        if (!ok) return
         setLogPolicyBusy(true)
         try {
-          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, confirm: true }) }, timeoutFor('action') * 3)
-          setNotice(T.logCleanResult.replace('{0}', data.freedMb ?? 0).replace('{1}', data.before ?? '?').replace('{2}', data.after ?? '?'))
+          const data = await api('cleanup', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, confirm: true }) }, 30_000)
+          if (data?.job) {
+            trackJob(data.job)
+            setNotice('清理已在后台开始，完成后会提示')
+          } else {
+            setNotice(T.logCleanResult.replace('{0}', data.freedMb ?? 0).replace('{1}', data.before ?? '?').replace('{2}', data.after ?? '?'))
+          }
           setTimeout(() => setNotice(''), 5000)
-          await loadLogUsage()
         } catch (e) { setError(String(e.message || e)) } finally { setLogPolicyBusy(false) }
       }
 
@@ -2379,7 +2500,8 @@ const termKey = (event) => {
       }
 
       const removeChannelUi = async (id) => {
-        if (!window.confirm(T.channelRemove + '?')) return
+        const ok = await confirmDialog({ title: T.channelRemove, message: T.channelRemove + '？', danger: true })
+        if (!ok) return
         try {
           const data = await api('channels', { method: 'POST', body: JSON.stringify({ action: 'remove', id }) })
           setChannels(data.channels || [])
@@ -2423,24 +2545,47 @@ const termKey = (event) => {
         setOpOut('')
         try {
           const payload = { host: dhost(), ...backupForm, keep: Number(backupForm.keep) || 7 }
-          const record = await api('backups', { method: 'POST', body: JSON.stringify(payload) }, 25 * 60_000)
-          setOpOut(record.ok ? `备份完成：${record.file}（${(record.size / 1024).toFixed(0)} KB，${(record.ms / 1000).toFixed(1)}s）` : `备份失败：${record.error}`)
-          await loadBackups(dhost())
+          const data = await api('backups', { method: 'POST', body: JSON.stringify(payload) }, 30_000)
+          if (data?.job) {
+            trackJob(data.job)
+            setOpOut('备份已在后台开始，可继续操作；完成后右下角会提示。')
+          } else {
+            setOpOut(data.ok ? `备份完成：${data.file}（${(data.size / 1024).toFixed(0)} KB）` : `备份失败：${data.error}`)
+            await loadBackups(dhost())
+          }
         } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
       }
 
       const restoreBackupNow = async (id) => {
-        if (!window.confirm(T.restoreWarn)) return
+        const record = (backups || []).find(item => item.id === id)
+        const details = record ? [
+          { k: '目标', v: record.type === 'mysql' ? `数据库 ${record.target}` : record.target },
+          { k: '备份时间', v: fmt(record.at) },
+          { k: '大小', v: record.size ? `${(record.size / 1048576).toFixed(1)} MB` : '未知' },
+          { k: '文件', v: record.file },
+        ] : [{ k: '备份', v: id }]
+        const answer = await confirmDialog({
+          title: T.backupRestore,
+          message: `${T.restoreWarn} 恢复前会自动保存一份 pre-restore 快照。`,
+          details,
+          okText: T.backupRestore,
+          danger: true,
+          ...(record && record.type === 'mysql' ? { prompt: 'MySQL 密码（没密码留空）', secret: true } : {}),
+        })
+        if (!answer && answer !== '') return
         setOpBusy('restore:' + id)
         try {
-          const data = await api('backups', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'restore', id }) }, 25 * 60_000)
-          setOpOut(data.ok ? '恢复完成' : `恢复失败：${data.output}`)
-          await loadBackups(dhost())
+          const body = { host: dhost(), action: 'restore', id }
+          if (record && record.type === 'mysql') { body.password = String(answer); body.user = record.user || '' }
+          const data = await api('backups', { method: 'POST', body: JSON.stringify(body) }, 30_000)
+          if (data?.job) { trackJob(data.job); setOpOut('恢复已在后台开始，可继续操作') }
+          else setOpOut(data.ok ? '恢复完成' : `恢复失败：${data.output}`)
         } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
       }
 
       const removeBackupNow = async (id) => {
-        if (!window.confirm('删除这条备份？')) return
+        const ok = await confirmDialog({ title: T.backupRemove, message: '删除这条备份？备份文件会从服务器上移除。', details: [{ k: '备份', v: id }], danger: true })
+        if (!ok) return
         try {
           const data = await api('backups', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'remove', id }) }, 60_000)
           setBackups(data.backups || [])
@@ -2496,9 +2641,14 @@ const termKey = (event) => {
         setOpBusy('deploy:' + id)
         setOpOut('')
         try {
-          const data = await api('deploy', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'run', id }) }, 30 * 60_000)
-          setOpOut((data.ok ? '发布成功' : `发布失败：${data.error || ''}${data.rolledBack ? '（已回滚）' : ''}`)
-            + '\n' + (data.steps || []).map(step => `[${step.ok ? '✓' : '✗'}] ${step.label}\n${step.output}`).join('\n\n'))
+          const data = await api('deploy', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'run', id }) }, 30_000)
+          if (data?.job) {
+            trackJob(data.job)
+            setOpOut('发布已在后台开始，可继续操作；完成后右下角会提示。')
+          } else {
+            setOpOut((data.ok ? '发布成功' : `发布失败：${data.error || ''}${data.rolledBack ? '（已回滚）' : ''}`)
+              + '\n' + (data.steps || []).map(step => `[${step.ok ? '✓' : '✗'}] ${step.label}\n${step.output}`).join('\n\n'))
+          }
         } catch (e) { setError(String(e.message || e)) } finally { setOpBusy('') }
       }
 
@@ -2520,7 +2670,8 @@ const termKey = (event) => {
       }
 
       const restoreVersion = async (backup) => {
-        if (!window.confirm(`${T.fileRestore}?`)) return
+        const ok = await confirmDialog({ title: T.fileRestore, message: `${T.fileRestore}？`, details: [{ k: '文件', v: histPath.trim() }, { k: '版本', v: backup }], danger: true })
+        if (!ok) return
         try {
           const data = await api('file-history', { method: 'POST', body: JSON.stringify({ host: dhost(), path: histPath.trim(), action: 'restore', backup }) }, 60_000)
           setNotice(data.ok ? '已回滚' : '回滚失败')
@@ -2561,7 +2712,8 @@ const termKey = (event) => {
       }
 
       const removeServiceUi = async (id) => {
-        if (!window.confirm(T.serviceRemove + '?')) return
+        const ok = await confirmDialog({ title: T.serviceRemove, message: T.serviceRemove + '？', danger: true })
+        if (!ok) return
         try {
           const data = await api('services', { method: 'POST', body: JSON.stringify({ host: dhost(), action: 'remove', id }) }, 20_000)
           setServices(data.services || [])
@@ -2621,7 +2773,8 @@ const termKey = (event) => {
 
       const removeTemplateUi = async () => {
         if (!templateId) return
-        if (!window.confirm(T.templateDelete + '?')) return
+        const ok = await confirmDialog({ title: T.templateDelete, message: T.templateDelete + '？', danger: true })
+        if (!ok) return
         try {
           const data = await api('templates', { method: 'POST', body: JSON.stringify({ action: 'remove', id: templateId }) }, 20_000)
           setTemplates(data.templates || [])
@@ -2688,7 +2841,8 @@ const termKey = (event) => {
       }
 
       const removeMonitor = async (id) => {
-        if (!window.confirm(T.monRemove + '?')) return
+        const ok = await confirmDialog({ title: T.monRemove, message: T.monRemove + '？', danger: true })
+        if (!ok) return
         try {
           const data = await api('monitors', { method: 'POST', body: JSON.stringify({ host: detailHost || cHost, action: 'remove', id }) })
           setMonitors(data.monitors || [])
@@ -2758,7 +2912,10 @@ const termKey = (event) => {
       const runGenerated = async () => {
         if (!aiResult?.command) return
         if (!term?.id || term.closed) { setError(T.aiNeedTerm); return }
-        if (aiResult.dangerous && !window.confirm(T.risk + '\n\n' + aiResult.command)) return
+        if (aiResult.dangerous) {
+          const ok = await confirmDialog({ title: T.risk, message: '这条命令可能造成不可逆的破坏，确认后才会发送到终端。', details: [{ k: '命令', v: aiResult.command }], danger: true })
+          if (!ok) return
+        }
         await sendKey(aiResult.command + '\r')
         setAiResult(null)
         setAiIntent('')
@@ -2795,7 +2952,7 @@ const termKey = (event) => {
               h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length === 0 || fsBusy === 'compress', onClick: () => { void fsCompress() } }, T.fsCompress),
               h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length !== 1 || fsBusy === 'extract', onClick: () => { void fsExtract() } }, T.fsExtract),
               h('button', { className: 'ops-btn ops-btn-sm', disabled: !fsSel, onClick: () => { void fsRename() } }, T.fsRename),
-              h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length === 0, onClick: () => { const paths = selectedPaths(); if (paths.length && window.confirm(`${T.confirmDel} ${paths.length} 项？`)) { void (async () => { setFsBusy('del'); try { await api('fs', { method: 'POST', body: JSON.stringify({ host: cHost || hosts[0]?.name, action: 'delete', paths, confirm: true }) }, timeoutFor('action')); setFsSelSet({}); setFsSel(null); await loadFiles(fsPath) } catch (e) { setError(String(e.message || e)) } finally { setFsBusy('') } })() } } }, T.fsDelete),
+              h('button', { className: 'ops-btn ops-btn-sm', disabled: selectedPaths().length === 0, onClick: () => { void fsDeleteSelected() } }, T.fsDelete),
               selectedPaths().length ? h('span', { className: 'ops-dim', style: { fontSize: '12px' } }, `${T.fsSelectedCount} ${selectedPaths().length}`) : null),
             fsProgress
               ? h('div', null,
@@ -3192,7 +3349,11 @@ const termKey = (event) => {
               h('button', { className: `ops-tab${backupForm.type === 'dir' ? ' on' : ''}`, onClick: () => setBackupForm({ ...backupForm, type: 'dir' }) }, T.backupDirKind)),
             h('div', { className: 'ops-chips', style: { marginTop: '8px' } },
               backupForm.type === 'mysql'
-                ? h('input', { className: 'ops-input', style: { flex: '1 1 200px' }, value: backupForm.database, placeholder: '数据库名（留空=全部）', onChange: e => setBackupForm({ ...backupForm, database: e.target.value }) })
+                ? [
+                    h('input', { key: 'db', className: 'ops-input', style: { flex: '1 1 150px' }, value: backupForm.database, placeholder: '数据库名（留空=全部）', onChange: e => setBackupForm({ ...backupForm, database: e.target.value }) }),
+                    h('input', { key: 'user', className: 'ops-input', style: { width: '110px' }, value: backupForm.user, placeholder: 'MySQL 用户', onChange: e => setBackupForm({ ...backupForm, user: e.target.value }) }),
+                    h('input', { key: 'pwd', className: 'ops-input', type: 'password', style: { width: '140px' }, value: backupForm.password, placeholder: '密码（可空）', onChange: e => setBackupForm({ ...backupForm, password: e.target.value }) }),
+                  ]
                 : h('input', { className: 'ops-input', style: { flex: '1 1 260px' }, value: backupForm.path, placeholder: '/www/wwwroot 或 /etc/nginx', onChange: e => setBackupForm({ ...backupForm, path: e.target.value }) }),
               h('input', { className: 'ops-input', style: { width: '160px' }, value: backupForm.dir, placeholder: '/home/backup', onChange: e => setBackupForm({ ...backupForm, dir: e.target.value }) }),
               h('label', { className: 'ops-sub', style: { display: 'flex', gap: '6px', alignItems: 'center' }, title: T.tipKeep }, T.backupKeep,
@@ -3691,16 +3852,64 @@ const termKey = (event) => {
             h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setCleanPreview(null) }, T.cleanCancel),
             h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', disabled: backupBusy || cleanRunBusy, onClick: () => { void confirmClean() } }, cleanRunBusy ? T.cleaning : T.cleanConfirm)))) : null
 
+      const taskTray = taskJobs.length
+        ? h('div', { className: 'ops-jobs', role: 'status', 'aria-live': 'polite' },
+            taskJobs.slice(-3).map(job => h('div', { key: job.id, className: `ops-jobs-item ${job.status}` },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                job.status === 'running' ? h('span', { className: 'ops-spinner ops-spinner-sm' }) : h('span', null, job.status === 'done' ? '✅' : '⚠️'),
+                h('span', { style: { flex: 1, fontSize: 12 } }, `${job.title}${job.status === 'running' ? ' · 进行中' : job.status === 'done' ? ' · 完成' : ' · 失败'}`),
+                h('button', { className: 'ops-copy', 'aria-label': '关闭任务', onClick: () => setTaskJobs(list => list.filter(item => item.id !== job.id)) }, '✕')),
+              job.status === 'failed' ? h('div', { className: 'ops-err', style: { fontSize: 11, marginTop: 4 } }, job.error) : null)))
+        : null
+
+      const confirmView = confirmState ? (() => {
+        const close = (value) => {
+          const resolve = confirmState.resolve
+          setConfirmState(null)
+          resolve(value)
+        }
+        return h('div', { className: 'ops-modal-mask', onClick: () => close(false) },
+          h('div', { className: 'ops-modal', role: 'dialog', 'aria-modal': 'true', style: { width: 'min(520px, 100%)' }, onClick: event => event.stopPropagation() },
+            h('div', { className: 'ops-modal-h' },
+              h('span', { className: 'ops-modal-title' }, confirmState.title || '请确认'),
+              h('button', { className: 'ops-modal-x', 'aria-label': '关闭', onClick: () => close(false) }, '✕')),
+            h('div', { style: { padding: '4px 14px 0' } },
+              confirmState.message ? h('p', { style: { margin: '0 0 10px', fontSize: 13, lineHeight: 1.7 } }, confirmState.message) : null,
+              Array.isArray(confirmState.details) && confirmState.details.length
+                ? h('dl', { className: 'ops-details' },
+                    confirmState.details.map((row, index) => h('div', { key: index }, h('dt', null, row.k), h('dd', null, String(row.v ?? '')))))
+                : null,
+              confirmState.prompt
+                ? h('input', {
+                    className: 'ops-input',
+                    type: confirmState.secret ? 'password' : 'text',
+                    placeholder: confirmState.prompt,
+                    value: confirmState.value || '',
+                    onChange: event => setConfirmState(current => (current ? { ...current, value: event.target.value } : current)),
+                  })
+                : null),
+            h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '12px 14px 14px' } },
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => close(false) }, T.cancel),
+              h('button', { className: `ops-btn ops-btn-sm ${confirmState.danger ? 'ops-btn-danger' : 'ops-btn-primary'}`, onClick: () => close(confirmState.prompt ? (confirmState.value || '') : true) },
+                confirmState.okText || '确定'))))
+      })() : null
+
       return h('div', { className: 'ops-page' },
         h('style', null, CSS),
         header,
         nav,
-        error ? h('p', { className: 'ops-err' }, error) : null,
+        error
+          ? h('div', { className: 'ops-errbar', role: 'alert' },
+              h('span', { style: { flex: 1 } }, error),
+              h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setError('') }, T.close))
+          : null,
         body,
         monitorDialogView,
         fsEditView,
         fsPreviewView,
         cleanPreviewView,
+        confirmView,
+        taskTray,
         busyOverlay)
     }
 

@@ -95,7 +95,9 @@ dsh plugin --profile <你的 profile> add dsh-ops-kit
 ## 设计取向
 
 - **无 SDK，默认不存凭据。** 密钥认证走系统 `ssh` 客户端（`BatchMode`），插件完全
-  不读你的密钥文件。密码认证走插件自带的 `ssh2` 客户端，也是唯一会落盘密钥的场景。
+  不读你的密钥文件。若用密码认证，密码优先存进**系统钥匙串**（macOS `security`、
+  Linux `secret-tool`）；两者都没有时才退回 0600 文件，且文件里是 base64 编码，
+  只是混淆不是加密。数据库备份/恢复的密码经 stdin 传入，不出现在命令行。
 - **密码或密钥皆可。** 只填 IP + 用户名 + 密码就能添加主机；这条路径要求该 profile
   里已有 `ssh2`。没有存密码的主机则走系统 `ssh` 和你的密钥 / agent。
 - **清单放在 profile 之外。** 主机信息存在 `$DSH_HOME/ops-kit/hosts.json`

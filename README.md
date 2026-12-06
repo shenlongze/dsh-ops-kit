@@ -8,7 +8,7 @@
 **English** | [简体中文](README.zh-CN.md)
 
 Server operations from a DeepSeek Harness chat: **34 tools plus a sidebar panel**,
-no SDK, and no credentials stored by the plugin.
+no SDK, and no credentials stored by default (key auth).
 
 ## Install
 
@@ -25,7 +25,7 @@ on the servers you manage — the plugin works over SSH.
 Upgrading: `dsh plugin --profile <profile> add dsh-ops-kit@latest`, or use the
 plugin market's update button.
 
-no SDK, and no credentials stored by the plugin.
+no SDK, and no credentials stored by default (key auth).
 
 🔒 marks an action that needs `confirm: true` — the tool fails closed instead of
 asking in a second turn.
@@ -98,8 +98,11 @@ asking in a second turn.
 
 - **No SDK, no credential storage by default.** Key authentication goes through
   the system `ssh` client in `BatchMode`, so the plugin never reads your keys.
-  Password authentication uses the plugin's own `ssh2` client and is the only
-  case where a secret is stored (see below).
+  Password authentication uses the plugin's own `ssh2` client: the password goes
+  to the **system keychain** (macOS `security`, Linux `secret-tool`). Only when
+  neither exists does it fall back to a 0600 file whose content is base64 —
+  obfuscation, not encryption. Passwords also stay off command lines (MySQL
+  dumps/restores read them over stdin).
 - **Password or key.** A host can be added with only IP + user + password; that
   path needs `ssh2` present in the profile. A host without a stored password
   uses the system `ssh` client and your keys or agent.

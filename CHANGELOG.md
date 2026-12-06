@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.2 — 2026-12-06
+
+安全、恢复正确性与交互的一轮修复（来自一次完整审计）。
+
+- **Shell 注入**：所有拼进远端命令的路径/服务名改为单引号转义（`q()`），
+  systemd unit 名加白名单校验；`$(...)`、反引号不再能通过文件名或服务名执行。
+- **危险命令必须确认**：`rm -r/-rf`、`dd of=/dev/*`、`mkfs`、`fdisk`、`shutdown/reboot`、
+  `crontab -r`、`DROP DATABASE`、`docker system prune`、fork 炸弹等 17 类命令，
+  面板弹出带「原因 + 完整命令」的确认框，工具侧要求 `confirm=true`。
+- **备份恢复修好**：MySQL 恢复使用备份时记录的用户（密码恢复时输入），
+  目录备份恢复到备份时的父目录（不再解到 `/`），恢复前自动生成 pre-restore 快照；
+  备份表单补上 MySQL 用户/密码。
+- **凭据**：密码优先存系统钥匙串（macOS `security` / Linux `secret-tool`），
+  不可用时退回 0600 文件并标注为 base64；数据库密码经 stdin 传递，不进命令行。
+- **面板 API**：同源校验（Origin / Sec-Fetch-Site）+ 强制 `application/json`，
+  阻断跨站 `text/plain` 提交。
+- **长任务不锁屏**：备份/恢复/清理/发布改为后台任务 + 右下角进度条（可继续操作），
+  新增 `GET /ops-kit/api/job?id=`。
+- **交互**：17 处 `window.confirm` 换成统一确认弹窗（含详情），
+  错误可关闭、服务端 `hint` 直接展示、弹窗支持 Esc。
+- **稳定性**：密码通道输出上限 2MB、`metrics.jsonl` 超 8MB 自动裁剪、
+  巡检加锁防重叠、截断提示改按字符计。
+- **工程**：新增 `test/`（node:test，11 项）；端口/服务标签补英文。
+
 ## 0.4.1 — 2026-12-03
 
 - Display name is now **OPC-运维工作台** (was OPC-运维平台): panel title, sidebar

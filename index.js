@@ -27,6 +27,8 @@ export const name = 'dsh-ops-kit'
 export const inject = ['tools', 'webServer']
 
 const MAX_OUTPUT = 8_000
+/** Password-auth sessions have no ssh maxBuffer; cap what we keep. */
+const PASSWORD_OUTPUT_LIMIT = 2 * 1024 * 1024
 
 /** Host context, set in apply; used for the optional AI diagnosis. */
 let hostCtx = null
@@ -47,7 +49,54 @@ function secretsFile() {
   return join(kitDir(), 'secrets.json')
 }
 
-/** Passwords live in a 0600 file next to the inventory; keys are still preferred. */
+/**
+ * SSH passwords live in the system keychain (macOS `security`, Linux
+ * `secret-tool`). Only when neither exists do we fall back to a 0600 file —
+ * and that file is base64, i.e. obfuscation, not encryption. The panel says so.
+ */
+const KEYCHAIN_SERVICE = 'dsh-ops-kit'
+
+async function keychainGet(name) {
+  if (process.platform === 'darwin') {
+    const { stdout } = await run('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', String(name), '-w'], { timeout: 10_000 })
+    return String(stdout).replace(/\n$/, '')
+  }
+  if (process.platform === 'linux') {
+    const { stdout } = await run('secret-tool', ['lookup', 'service', KEYCHAIN_SERVICE, 'account', String(name)], { timeout: 10_000 })
+    return String(stdout).replace(/\n$/, '')
+  }
+  throw new Error('no system keychain on this platform')
+}
+
+async function keychainSet(name, password) {
+  if (process.platform === 'darwin') {
+    await run('security', ['add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', String(name), '-w', String(password)], { timeout: 10_000 })
+    return
+  }
+  if (process.platform === 'linux') {
+    await new Promise((resolve, reject) => {
+      const child = spawn('secret-tool', ['store', '--label', 'dsh-ops-kit ' + name, 'service', KEYCHAIN_SERVICE, 'account', String(name)])
+      child.on('error', reject)
+      child.on('close', (code) => { if (code === 0) resolve(); else reject(new Error('secret-tool exit ' + code)) })
+      child.stdin.end(String(password))
+    })
+    return
+  }
+  throw new Error('no system keychain on this platform')
+}
+
+async function keychainDelete(name) {
+  if (process.platform === 'darwin') {
+    await run('security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', String(name)], { timeout: 10_000 })
+    return
+  }
+  if (process.platform === 'linux') {
+    await run('secret-tool', ['clear', 'service', KEYCHAIN_SERVICE, 'account', String(name)], { timeout: 10_000 })
+    return
+  }
+}
+
+/** Legacy 0600 file; only consulted when the keychain has nothing. */
 async function loadSecrets() {
   try {
     const data = JSON.parse(await readFile(secretsFile(), 'utf8'))
@@ -57,10 +106,33 @@ async function loadSecrets() {
   }
 }
 
+/** Password for one host: keychain first, 0600 file as the fallback. */
+async function readPassword(name) {
+  try {
+    const value = await keychainGet(name)
+    if (value) return value
+  } catch { /* no keychain entry or no keychain tool */ }
+  const all = await loadSecrets()
+  const secret = all[name]
+  return secret && secret.password ? Buffer.from(secret.password, 'base64').toString('utf8') : ''
+}
+
+async function hasPassword(name) {
+  return Boolean(await readPassword(name))
+}
+
 async function saveSecret(name, password) {
   const all = await loadSecrets()
-  if (password) all[name] = { password: Buffer.from(String(password), 'utf8').toString('base64'), at: new Date().toISOString() }
-  else delete all[name]
+  const label = String(name)
+  if (password) {
+    let inKeychain = false
+    try { await keychainSet(label, String(password)); inKeychain = true } catch { inKeychain = false }
+    if (inKeychain) delete all[label]
+    else all[label] = { password: Buffer.from(String(password), 'utf8').toString('base64'), enc: 'base64', at: new Date().toISOString() }
+  } else {
+    delete all[label]
+    try { await keychainDelete(label) } catch { /* nothing stored */ }
+  }
   await mkdir(kitDir(), { recursive: true })
   await writeFile(secretsFile(), JSON.stringify(all, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
   try { await chmod(secretsFile(), 0o600) } catch { /* best effort */ }
@@ -167,8 +239,8 @@ function sshPassword(cfg, password, command, timeoutMs = 20_000) {
     conn.on('ready', () => {
       conn.exec(command, (error, stream) => {
         if (error) return done({ ok: false, code: 1, stdout, stderr: String(error.message || error) })
-        stream.on('data', (chunk) => { stdout += chunk.toString('utf8') })
-        stream.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8') })
+        stream.on('data', (chunk) => { if (stdout.length < PASSWORD_OUTPUT_LIMIT) stdout += chunk.toString('utf8') })
+        stream.stderr.on('data', (chunk) => { if (stderr.length < PASSWORD_OUTPUT_LIMIT) stderr += chunk.toString('utf8') })
         stream.on('close', (code) => done({ ok: code === 0, code: code ?? 1, stdout, stderr }))
       })
     })
@@ -191,12 +263,8 @@ function sshPassword(cfg, password, command, timeoutMs = 20_000) {
 }
 
 async function ssh(cfg, command, timeoutMs = 20_000) {
-  const secrets = await loadSecrets()
-  const secret = secrets[cfg.name]
-  if (secret && secret.password) {
-    const password = Buffer.from(secret.password, 'base64').toString('utf8')
-    return sshPassword(cfg, password, command, timeoutMs)
-  }
+  const password = await readPassword(cfg.name)
+  if (password) return sshPassword(cfg, password, command, timeoutMs)
   const args = [
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=8',
@@ -225,7 +293,7 @@ async function ssh(cfg, command, timeoutMs = 20_000) {
 
 function clip(text, limit = MAX_OUTPUT) {
   const value = String(text ?? '')
-  return value.length > limit ? `${value.slice(0, limit)}\n… (${value.length - limit} bytes truncated)` : value
+  return value.length > limit ? `${value.slice(0, limit)}\n… (${value.length - limit} 字符已省略)` : value
 }
 
 function cleanStderr(text) {
@@ -281,6 +349,10 @@ function firstLines(text, count = 2) {
 
 /** Check every configured host in parallel and record one history entry per host. */
 async function statusAll() {
+  if (!(await acquireLock('.status-pass.lock', 3 * 60_000))) {
+    return { at: new Date().toISOString(), skipped: true, elapsedMs: 0, results: [] }
+  }
+  try {
   const data = await loadHosts()
   if (data.hosts.length === 0) throw new Error('no hosts configured: ask the agent to call ops_hosts with action="add", or add one in the panel')
   const started = Date.now()
@@ -308,18 +380,58 @@ async function statusAll() {
     summary: row.ok ? firstLines(row.output) : clip(row.error, 200),
   })))
   return { at, elapsedMs: Date.now() - started, results }
+  } finally {
+    await releaseLock('.status-pass.lock')
+  }
 }
 
-const DANGEROUS = [
-  /(^|[\s;|&])rm\s+(-[a-z]*\s+)*\/(\s|$)/i,
-  /(^|[\s;|&])mkfs(\.|\s)/i,
-  /(^|[\s;|&])dd\s+[^;|&]*of=\/dev\//i,
-  /(^|[\s;|&])(shutdown|reboot|halt|poweroff)(\s|$)/i,
-  /(^|[\s;|&])init\s+0(\s|$)/i,
+/**
+ * Commands that can destroy data or take the server down. Every one of these
+ * needs an explicit `confirm: true` — the panel shows the reasons first, the
+ * tools tell the model to re-run with confirm.
+ */
+const RISK_RULES = [
+  { id: 'rm-recursive', rx: /(^|[\s;|&])rm\s+(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b/, why: '递归删除（rm -r / rm -rf），会连同目录内容一起删掉' },
+  { id: 'rm-root', rx: /(^|[\s;|&])rm\s+[^;|&]*\s(\/+|\/\*|~|\$HOME)(\s|;|$)/, why: '删除根目录、通配符或家目录' },
+  { id: 'dd-device', rx: /(^|[\s;|&])dd\b[^;|&]*\bof=\/dev\//, why: 'dd 直接写块设备，会覆盖磁盘数据' },
+  { id: 'mkfs', rx: /(^|[\s;|&])(mkfs(\.[a-z0-9]+)?|wipefs|fdisk|parted|sfdisk)\b/, why: '格式化、分区或擦除磁盘' },
+  { id: 'shutdown', rx: /(^|[\s;|&])(shutdown|reboot|halt|poweroff)\b/, why: '关机或重启服务器' },
+  { id: 'systemctl-power', rx: /systemctl\s+(poweroff|reboot|halt|kexec)\b/, why: 'systemctl 关机或重启' },
+  { id: 'init0', rx: /(^|[\s;|&])init\s+0(\s|$)/, why: 'init 0 会让服务器关机' },
+  { id: 'fork-bomb', rx: /:\(\)\s*\{\s*:\|:&\s*\}\s*;\s*:/, why: 'fork 炸弹，会耗尽系统进程' },
+  { id: 'crontab-flush', rx: /crontab\s+-r\b/, why: '清空当前用户的全部定时任务' },
+  { id: 'chmod-zero', rx: /chmod\s+(-R\s+)?(0{3,4}|a=)(\s|\/)/, why: '把文件权限改成 000，可能锁死服务' },
+  { id: 'find-delete', rx: /find\s+\/[^;|&]*\s-delete\b/, why: '从根目录 find 并删除文件' },
+  { id: 'overwrite-system', rx: /(^|[\s;|&])>\s*\/(etc|boot|dev|var\/lib)\//, why: '用重定向覆盖系统目录里的文件' },
+  { id: 'truncate-zero', rx: /truncate\s+-s\s*0\b/, why: '把文件截断成 0 字节' },
+  { id: 'drop-db', rx: /(drop\s+database|drop\s+table|truncate\s+table)/i, why: '删除数据库或表' },
+  { id: 'docker-prune', rx: /docker\s+(system|volume|image|container)\s+prune/, why: '批量清理 Docker 数据（镜像、卷、容器）' },
+  { id: 'kill-init', rx: /kill\s+-9\s+1(\s|$)/, why: '杀 init 进程，等于停机' },
+  { id: 'git-clean', rx: /git\s+clean\s+-[a-z]*f/, why: 'git clean 会删掉未跟踪文件' },
 ]
 
+/** @returns {{dangerous: boolean, reasons: string[]}} */
+function classifyCommand(command) {
+  const text = String(command ?? '')
+  const reasons = []
+  for (const rule of RISK_RULES) {
+    if (rule.rx.test(text)) reasons.push(rule.why)
+  }
+  return { dangerous: reasons.length > 0, reasons: [...new Set(reasons)] }
+}
+
 function looksDangerous(command) {
-  return DANGEROUS.some(rx => rx.test(command))
+  return classifyCommand(command).dangerous
+}
+
+/** Unit names are user input; keep them to what systemd actually accepts. */
+const UNIT_NAME = /^[A-Za-z0-9@._:-]{1,120}$/
+
+function safeUnit(name) {
+  const value = String(name ?? '').trim()
+  if (!value) throw new Error('service is required')
+  if (!UNIT_NAME.test(value)) throw new Error('service 名称不合法：只允许字母、数字和 @ . _ : -')
+  return value
 }
 
 function asTool(def) {
@@ -368,6 +480,63 @@ function readBody(req, limit = 64 * 1024) {
   })
 }
 
+/* ---------- background jobs: backup / restore / cleanup / deploy ---------- */
+
+const jobs = new Map()
+const JOB_TTL = 60 * 60_000
+let jobSeq = 0
+
+function jobSnapshot(job) {
+  return {
+    id: job.id,
+    kind: job.kind,
+    label: job.label,
+    host: job.host,
+    status: job.status,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt ?? null,
+    error: job.error,
+    output: clip(job.output || '', 2_000),
+    ...(job.status === 'done' ? { result: job.result } : {}),
+  }
+}
+
+/** Run fn in the background; the panel polls GET /ops-kit/api/job?id=… */
+function startJob(meta, fn) {
+  const id = `j${++jobSeq}-${Date.now().toString(36)}`
+  const job = {
+    id,
+    kind: meta.kind || 'task',
+    label: meta.label || '',
+    host: meta.host || '',
+    status: 'running',
+    startedAt: new Date().toISOString(),
+    output: '',
+    error: '',
+    result: null,
+  }
+  jobs.set(id, job)
+  Promise.resolve()
+    .then(fn)
+    .then((result) => {
+      job.status = 'done'
+      job.result = result
+      job.output = typeof result === 'string' ? result : JSON.stringify(result ?? {}, null, 2)
+    })
+    .catch((error) => {
+      job.status = 'failed'
+      job.error = String(error?.message || error)
+    })
+    .finally(() => {
+      job.finishedAt = new Date().toISOString()
+      const cutoff = Date.now() - JOB_TTL
+      for (const [key, value] of jobs) {
+        if (Date.parse(value.startedAt) < cutoff) jobs.delete(key)
+      }
+    })
+  return job
+}
+
 /**
  * The panel's JSON API: Node request/response handlers registered on the web
  * server. Authentication reuses the same trust gate as DSH's own routes.
@@ -387,6 +556,29 @@ function createApiHandler({ connection } = {}) {
 
     const url = new URL(String(req.url || '/'), 'http://127.0.0.1')
     const route = url.pathname.replace(/^\/ops-kit\/api\/?/, '').replace(/\/$/, '')
+
+    // This API can run commands on your servers, so reject anything that did not
+    // come from the panel itself: foreign Origin, cross-site fetch, or a body
+    // that is not JSON (a text/plain POST is a classic CSRF bypass because it
+    // skips the browser preflight).
+    const selfHost = String(req.headers.host || '')
+    const origin = String(req.headers.origin || '')
+    if (origin) {
+      let sameOrigin = false
+      try { sameOrigin = new URL(origin).host === selfHost } catch { sameOrigin = false }
+      if (!sameOrigin) { sendJson(res, 403, { error: 'cross-origin request rejected' }); return }
+    }
+    if (String(req.headers['sec-fetch-site'] || '') === 'cross-site') {
+      sendJson(res, 403, { error: 'cross-site request rejected' })
+      return
+    }
+    if (method !== 'GET') {
+      const contentType = String(req.headers['content-type'] || '').toLowerCase()
+      if (!contentType.startsWith('application/json')) {
+        sendJson(res, 415, { error: 'content-type must be application/json' })
+        return
+      }
+    }
 
     try {
       if (route === 'hosts' && method === 'GET') {
@@ -530,9 +722,13 @@ function createApiHandler({ connection } = {}) {
         const body = (await readBody(req)) || {}
         const command = String(body.command ?? '').trim()
         if (!command) { sendJson(res, 400, { error: 'command is required' }); return }
-        if (looksDangerous(command) && body.confirm !== true) {
-          sendJson(res, 400, { error: 'command looks destructive; pass confirm=true' })
+        const risk = classifyCommand(command)
+        if (risk.dangerous && body.confirm !== true) {
+          sendJson(res, 200, { needsConfirm: true, command, reasons: risk.reasons })
           return
+        }
+        if (risk.dangerous) {
+          await appendAudit({ host: Array.isArray(body.hosts) ? body.hosts.join(',') : 'all', action: '执行命令', detail: command.slice(0, 200) })
         }
         sendJson(res, 200, await batchRun(command, Array.isArray(body.hosts) ? body.hosts : undefined))
         return
@@ -622,7 +818,9 @@ function createApiHandler({ connection } = {}) {
         const detail = Array.isArray(body.paths) && body.paths.length
           ? `${body.paths.length} 个选中文件${body.includeJournal === false ? '' : ' + journal'}`
           : 'journal 保留 200MB；删除 7 天前的轮转日志'
-        sendJson(res, 200, await audited(cfg, '清理旧日志', detail, () => cleanupDisk(cfg, body)))
+        const job = startJob({ kind: 'cleanup', label: '清理旧日志', host: cfg.name }, () =>
+          audited(cfg, '清理旧日志', detail, () => cleanupDisk(cfg, body)))
+        sendJson(res, 200, { job: jobSnapshot(job) })
         return
       }
 
@@ -895,7 +1093,9 @@ function createApiHandler({ connection } = {}) {
         const body = (await readBody(req)) || {}
         const cfg = pickHost(await loadHosts(), body.host)
         if (body.action === 'restore') {
-          sendJson(res, 200, await audited(cfg, '恢复备份', String(body.id ?? ''), () => restoreBackup(cfg, body.id)))
+          const job = startJob({ kind: 'restore', label: `恢复 ${body.id}`, host: cfg.name }, () =>
+            audited(cfg, '恢复备份', String(body.id ?? ''), () => restoreBackup(cfg, body.id, { user: body.user, password: body.password })))
+          sendJson(res, 200, { job: jobSnapshot(job) })
           return
         }
         if (body.action === 'remove') {
@@ -909,7 +1109,16 @@ function createApiHandler({ connection } = {}) {
           sendJson(res, 200, { host: cfg.name, backups: all[cfg.name] })
           return
         }
-        sendJson(res, 200, await audited(cfg, '执行备份', `${body.type === 'mysql' ? (body.database || '全部数据库') : body.path || '/'}`, () => runBackup(cfg, body)))
+        const job = startJob({ kind: 'backup', label: `备份${body.type === 'mysql' ? '数据库 ' + (body.database || '全部') : '目录 ' + (body.path || '/')}`, host: cfg.name }, () =>
+          audited(cfg, '执行备份', `${body.type === 'mysql' ? (body.database || '全部数据库') : body.path || '/'}`, () => runBackup(cfg, body)))
+        sendJson(res, 200, { job: jobSnapshot(job) })
+        return
+      }
+
+      if (route === 'job' && method === 'GET') {
+        const job = jobs.get(String(url.searchParams.get('id') || ''))
+        if (!job) { sendJson(res, 404, { error: 'job not found' }); return }
+        sendJson(res, 200, jobSnapshot(job))
         return
       }
 
@@ -987,7 +1196,9 @@ function createApiHandler({ connection } = {}) {
         }
         const job = list.find(item => item.id === body.id) || body.job
         if (!job) { sendJson(res, 404, { error: '发布任务不存在' }); return }
-        sendJson(res, 200, await audited(cfg, '执行发布', job.name || job.dir, () => runDeploy(cfg, job)))
+        const started = startJob({ kind: 'deploy', label: `发布 ${job.name || job.dir}`, host: cfg.name }, () =>
+          audited(cfg, '执行发布', job.name || job.dir, () => runDeploy(cfg, job)))
+        sendJson(res, 200, { job: jobSnapshot(started) })
         return
       }
 
@@ -1439,9 +1650,10 @@ async function hostAction(kind, cfg, target, action) {
   const prefix = cfg.sudo ? 'sudo -n ' : ''
   let command
   if (kind === 'service') {
+    const unit = safeUnit(target)
     command = action === 'logs'
-      ? `${prefix}journalctl -u ${target} -n 60 --no-pager`
-      : `${prefix}systemctl ${action} ${target}`
+      ? `${prefix}journalctl -u ${unit} -n 60 --no-pager`
+      : `${prefix}systemctl ${action} ${unit}`
   } else {
     const safe = String(target).replace(/[^A-Za-z0-9_.-]/g, '')
     command = action === 'logs'
@@ -1458,10 +1670,21 @@ const METRICS_LIMIT = 20000
 function metricsFile() { return join(kitDir(), 'metrics.jsonl') }
 function inventoryFile() { return join(kitDir(), 'inventory.json') }
 
+const METRICS_MAX_BYTES = 8 * 1024 * 1024
+const METRICS_KEEP_LINES = 15_000
+
 async function appendMetrics(samples) {
   await mkdir(kitDir(), { recursive: true })
   const lines = samples.map(sample => JSON.stringify(sample)).join('\n') + '\n'
   await writeFile(metricsFile(), lines, { flag: 'a' })
+  try {
+    const info = await stat(metricsFile())
+    if (info.size > METRICS_MAX_BYTES) {
+      const raw = await readFile(metricsFile(), 'utf8')
+      const kept = raw.split('\n').filter(Boolean).slice(-METRICS_KEEP_LINES)
+      await writeFile(metricsFile(), kept.join('\n') + '\n', 'utf8')
+    }
+  } catch { /* 裁剪失败不影响采样 */ }
 }
 
 async function loadMetrics(host, sinceMs = 0) {
@@ -1672,7 +1895,7 @@ async function cleanupDisk(cfg, options = {}) {
     options.includeJournal === false ? 'true' : `journalctl --vacuum-size=${journalMb}M >/dev/null 2>&1 || true`,
     // Only rotated files older than a week; never truncate a live or recent log.
     Array.isArray(options.paths) && options.paths.length
-      ? options.paths.filter(item => logSafePath(item)).map(item => `rm -f ${JSON.stringify(item)}`).join('; ') || true
+      ? options.paths.filter(item => logSafePath(item)).map(item => `rm -f ${q(item)}`).join('; ') || true
       : `find /var/log -maxdepth 1 -type f \\( -name "*.gz" -o -name "*.old" -o -name "*.1" -o -name "messages-*" -o -name "secure-*" -o -name "maillog-*" -o -name "cron-*" \\) -mtime +${keepDays} -delete 2>/dev/null || true`,
     'after=$(df -P / | awk \'NR==2{gsub("%","",$5);print $5}\')',
     'used_after=$(df -P / | awk \'NR==2{print $3}\')',
@@ -1711,10 +1934,10 @@ function fileAllowed(path) {
 
 async function readRemoteFile(cfg, path) {
   if (!fileAllowed(path)) throw new Error('path is outside the editable configuration area')
-  const sizeResult = await ssh(cfg, `stat -c%s ${JSON.stringify(path)} 2>/dev/null || echo 0`, 10_000)
+  const sizeResult = await ssh(cfg, `stat -c%s ${q(path)} 2>/dev/null || echo 0`, 10_000)
   const size = Number(String(sizeResult.stdout || '0').trim()) || 0
   if (size > 512 * 1024) throw new Error(`文件太大（${Math.round(size / 1024)} KB），面板只编辑 512 KB 以内的配置`)
-  const result = await ssh(cfg, `test -f ${JSON.stringify(path)} && base64 -w0 ${JSON.stringify(path)} 2>/dev/null || base64 ${JSON.stringify(path)} 2>/dev/null`, 25_000)
+  const result = await ssh(cfg, `test -f ${q(path)} && base64 -w0 ${q(path)} 2>/dev/null || base64 ${q(path)} 2>/dev/null`, 25_000)
   if (!result.ok) throw new Error(cleanStderr(result.stderr) || 'cannot read file')
   const content = Buffer.from(result.stdout.replace(/\s+/g, ''), 'base64').toString('utf8')
   return { host: cfg.name, path, content: content.slice(0, 200_000), truncated: content.length > 200_000 }
@@ -1726,10 +1949,10 @@ async function writeRemoteFile(cfg, path, content) {
   const backup = `${path}.bak.${stamp}`
   const encoded = Buffer.from(String(content), 'utf8').toString('base64')
   const command = [
-    `cp -a ${JSON.stringify(path)} ${JSON.stringify(backup)}`,
-    `printf %s ${JSON.stringify(encoded)} | base64 -d > ${JSON.stringify(path)}`,
+    `cp -a ${q(path)} ${q(backup)}`,
+    `printf %s ${q(encoded)} | base64 -d > ${q(path)}`,
     `echo "BACKUP ${backup}"`,
-    'wc -c < ' + JSON.stringify(path),
+    'wc -c < ' + q(path),
   ].join(' && ')
   const result = await ssh(cfg, command, 30_000)
   return { host: cfg.name, path, ok: result.ok, backup, bytes: Number(result.stdout.trim().split('\n').pop()) || null, error: result.ok ? '' : cleanStderr(result.stderr) }
@@ -1892,7 +2115,7 @@ async function diagnose(cfg, question = '') {
 /** Directory sizes one level below `path`, largest last. */
 async function diskUsage(cfg, path = '/') {
   const safe = String(path || '/').replace(/[;&|`$><\n]/g, '')
-  const result = await ssh(cfg, `du -xh --max-depth=1 ${JSON.stringify(safe)} 2>/dev/null | sort -h | tail -25`, 45_000)
+  const result = await ssh(cfg, `du -xh --max-depth=1 ${q(safe)} 2>/dev/null | sort -h | tail -25`, 45_000)
   const rows = String(result.stdout || '')
     .split('\n')
     .map(line => line.trim())
@@ -1934,7 +2157,7 @@ async function tailLog(cfg, source, lines = 200, filters = {}) {
   const grep = String(filters.grep || '').trim().slice(0, 120).replace(/[^\p{L}\p{N} ._@:/=#-]/gu, '')
   const level = ['error', 'warn'].includes(filters.level) ? filters.level : ''
   const filters_chain = []
-  if (grep) filters_chain.push(`grep -i -- ${JSON.stringify(grep)}`)
+  if (grep) filters_chain.push(`grep -i -- ${q(grep)}`)
   if (level === 'error') filters_chain.push(`grep -iE 'ERROR|CRITICAL|FATAL|Exception|Traceback'`)
   if (level === 'warn') filters_chain.push(`grep -iE 'WARN|WARNING'`)
   const pipeline = filters_chain.length ? ` | ${filters_chain.join(' | ')}` : ''
@@ -1958,7 +2181,7 @@ async function tailLog(cfg, source, lines = 200, filters = {}) {
   if (raw.startsWith('file:')) {
     const path = raw.slice(5)
     if (!/^\/[A-Za-z0-9._\/-]+$/.test(path)) throw new Error('bad log path')
-    command = `tail -n ${n} ${JSON.stringify(path)} 2>&1${pipeline} | tail -n ${n}`
+    command = `tail -n ${n} ${q(path)} 2>&1${pipeline} | tail -n ${n}`
   } else {
     const unit = raw.replace(/[^A-Za-z0-9@._:-]/g, '')
     const sinceArg = since > 0 ? ` --since "-${since} min"` : ''
@@ -2008,7 +2231,7 @@ async function tailProcessLog(cfg, source, lines = 200) {
   if (raw.startsWith('jar:')) {
     const jar = raw.slice(4).trim()
     if (!/^[A-Za-z0-9._@/-]+$/.test(jar)) throw new Error('bad jar name')
-    const found = await ssh(cfg, `for p in $(pgrep -f -- ${JSON.stringify(jar)} 2>/dev/null); do c=$(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null); case "$c" in *java*) echo "$p"; break;; esac; done`, 20_000)
+    const found = await ssh(cfg, `for p in $(pgrep -f -- ${q(jar)} 2>/dev/null); do c=$(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null); case "$c" in *java*) echo "$p"; break;; esac; done`, 20_000)
     pid = Number(String(found.stdout || '').trim())
     if (!pid) {
       return {
@@ -2053,10 +2276,10 @@ async function tailProcessLog(cfg, source, lines = 200) {
     }
   }
 
-  const quoted = files.map(f => JSON.stringify(f)).join(' ')
+  const quoted = files.map(f => q(f)).join(' ')
   const newest = await ssh(cfg, `ls -1t ${quoted} 2>/dev/null | head -1`, 20_000)
   const picked = String(newest.stdout || '').split('\n')[0].trim() || files[0]
-  const res = await ssh(cfg, `tail -n ${n} ${JSON.stringify(picked)} 2>&1`, 25_000)
+  const res = await ssh(cfg, `tail -n ${n} ${q(picked)} 2>&1`, 25_000)
   return {
     host: cfg.name, source: raw, resolved: picked, via: 'file',
     ok: res.ok, lines: String(res.stdout || '').slice(0, 60_000),
@@ -2099,7 +2322,7 @@ function fsSafePath(path) {
 /** Directory listing with size and mtime. */
 async function listDir(cfg, path) {
   const dir = String(path || '/').trim() || '/'
-  const result = await ssh(cfg, `ls -la --time-style=+%Y-%m-%dT%H:%M ${JSON.stringify(dir)} 2>/dev/null`, 20_000)
+  const result = await ssh(cfg, `ls -la --time-style=+%Y-%m-%dT%H:%M ${q(dir)} 2>/dev/null`, 20_000)
   if (!result.ok) {
     return { host: cfg.name, path: dir, ok: false, entries: [], error: cleanStderr(result.stderr) || 'cannot list directory' }
   }
@@ -2127,10 +2350,10 @@ async function listDir(cfg, path) {
 /** Read a file as base64 (bounded). */
 async function downloadFile(cfg, path, limitMb = 8) {
   const target = fsSafePath(path)
-  const sizeResult = await ssh(cfg, `stat -c%s ${JSON.stringify(target)} 2>/dev/null || echo 0`, 10_000)
+  const sizeResult = await ssh(cfg, `stat -c%s ${q(target)} 2>/dev/null || echo 0`, 10_000)
   const size = Number(String(sizeResult.stdout || '0').trim()) || 0
   if (size > limitMb * 1024 * 1024) throw new Error(`file is ${Math.round(size / 1048576)} MB; the panel downloads at most ${limitMb} MB`)
-  const result = await ssh(cfg, `base64 -w0 ${JSON.stringify(target)} 2>/dev/null || base64 ${JSON.stringify(target)}`, 60_000)
+  const result = await ssh(cfg, `base64 -w0 ${q(target)} 2>/dev/null || base64 ${q(target)}`, 60_000)
   if (!result.ok) throw new Error(cleanStderr(result.stderr) || 'cannot read file')
   return { host: cfg.name, path: target, size, base64: String(result.stdout).replace(/\s+/g, '') }
 }
@@ -2142,10 +2365,10 @@ async function uploadFile(cfg, path, base64, limitMb = 8) {
   if (size > limitMb * 1024 * 1024) throw new Error(`payload is ${Math.round(size / 1048576)} MB; the panel uploads at most ${limitMb} MB`)
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
   const command = [
-    `if [ -f ${JSON.stringify(target)} ]; then cp -a ${JSON.stringify(target)} ${JSON.stringify(target + '.bak.' + stamp)}; fi`,
-    `mkdir -p $(dirname ${JSON.stringify(target)})`,
-    `printf %s ${JSON.stringify(String(base64))} | base64 -d > ${JSON.stringify(target)}`,
-    `echo "SIZE $(stat -c%s ${JSON.stringify(target)})"`,
+    `if [ -f ${q(target)} ]; then cp -a ${q(target)} ${q(target + '.bak.' + stamp)}; fi`,
+    `mkdir -p $(dirname ${q(target)})`,
+    `printf %s ${q(String(base64))} | base64 -d > ${q(target)}`,
+    `echo "SIZE $(stat -c%s ${q(target)})"`,
   ].join(' && ')
   const result = await ssh(cfg, command, 90_000)
   const sizeLine = String(result.stdout || '').match(/SIZE (\d+)/)
@@ -2157,10 +2380,10 @@ async function uploadFile(cfg, path, base64, limitMb = 8) {
 /** Read a text file for the editor (bounded, binary-safe). */
 async function readTextFile(cfg, path) {
   const target = fsSafePath(path)
-  const sizeResult = await ssh(cfg, `stat -c%s ${JSON.stringify(target)} 2>/dev/null || echo 0`, 10_000)
+  const sizeResult = await ssh(cfg, `stat -c%s ${q(target)} 2>/dev/null || echo 0`, 10_000)
   const size = Number(String(sizeResult.stdout || '0').trim()) || 0
   if (size > 512 * 1024) throw new Error(`文件有 ${Math.round(size / 1024)} KB，超过 512 KB，面板不展开编辑`)
-  const result = await ssh(cfg, `base64 -w0 ${JSON.stringify(target)} 2>/dev/null || base64 ${JSON.stringify(target)} 2>/dev/null`, 25_000)
+  const result = await ssh(cfg, `base64 -w0 ${q(target)} 2>/dev/null || base64 ${q(target)} 2>/dev/null`, 25_000)
   if (!result.ok) throw new Error(cleanStderr(result.stderr) || '无法读取文件')
   const buffer = Buffer.from(String(result.stdout).replace(/\s+/g, ''), 'base64')
   if (buffer.includes(0)) return { host: cfg.name, path: target, size, binary: true, content: '' }
@@ -2174,10 +2397,10 @@ async function writeTextFile(cfg, path, content) {
   const backup = `${target}.bak.${stamp}`
   const encoded = Buffer.from(String(content ?? ''), 'utf8').toString('base64')
   const command = [
-    `cp -a ${JSON.stringify(target)} ${JSON.stringify(backup)} 2>/dev/null || true`,
-    `printf %s ${JSON.stringify(encoded)} | base64 -d > ${JSON.stringify(target)}`,
+    `cp -a ${q(target)} ${q(backup)} 2>/dev/null || true`,
+    `printf %s ${q(encoded)} | base64 -d > ${q(target)}`,
     `echo BACKUP ${backup}`,
-    `wc -c < ${JSON.stringify(target)}`,
+    `wc -c < ${q(target)}`,
   ].join('\n')
   const result = await ssh(cfg, command, 60_000)
   return {
@@ -2194,7 +2417,7 @@ async function fsAction(cfg, action, path, confirm, extra = {}) {
   const primary = (Array.isArray(extra.paths) && extra.paths.length ? extra.paths[0] : path) || ''
   const target = primary ? fsSafePath(primary) : ''
   if (action === 'mkdir') {
-    const result = await ssh(cfg, `mkdir -p ${JSON.stringify(target)} && echo OK`, 20_000)
+    const result = await ssh(cfg, `mkdir -p ${q(target)} && echo OK`, 20_000)
     return { host: cfg.name, action, path: target, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
   if (action === 'chmod') {
@@ -2203,7 +2426,7 @@ async function fsAction(cfg, action, path, confirm, extra = {}) {
       throw new Error('权限格式应为 644 这样的数字，或 u+x 这样的符号')
     }
     const targets = (Array.isArray(extra.paths) && extra.paths.length ? extra.paths : [path]).map(item => fsSafePath(item))
-    const result = await ssh(cfg, targets.map(item => `chmod ${mode} ${JSON.stringify(item)}`).join(' && ') + ' && echo OK', 30_000)
+    const result = await ssh(cfg, targets.map(item => `chmod ${mode} ${q(item)}`).join(' && ') + ' && echo OK', 30_000)
     return { host: cfg.name, action, paths: targets, mode, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
   if (action === 'compress') {
@@ -2212,10 +2435,10 @@ async function fsAction(cfg, action, path, confirm, extra = {}) {
     const format = extra.format === 'zip' ? 'zip' : 'tar.gz'
     const archive = fsSafePath(extra.archive || `${paths[0]}.tar.gz`)
     const base = archive.replace(/\/[^/]+$/, '') || '/'
-    const names = paths.map(item => JSON.stringify(item.slice(item.lastIndexOf('/') + 1))).join(' ')
+    const names = paths.map(item => q(item.slice(item.lastIndexOf('/') + 1))).join(' ')
     const command = format === 'zip'
-      ? `cd ${JSON.stringify(base)} && zip -qr ${JSON.stringify(archive.slice(archive.lastIndexOf('/') + 1))} ${names} && echo OK`
-      : `tar -czf ${JSON.stringify(archive)} -C ${JSON.stringify(paths[0].replace(/\/[^/]+$/, '') || '/')} ${names} && echo OK`
+      ? `cd ${q(base)} && zip -qr ${q(archive.slice(archive.lastIndexOf('/') + 1))} ${names} && echo OK`
+      : `tar -czf ${q(archive)} -C ${q(paths[0].replace(/\/[^/]+$/, '') || '/')} ${names} && echo OK`
     const result = await ssh(cfg, command, 300_000)
     return { host: cfg.name, action, archive, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
@@ -2224,20 +2447,20 @@ async function fsAction(cfg, action, path, confirm, extra = {}) {
     const target = fsSafePath(extra.target || archive.replace(/\/[^/]+$/, '') || '/')
     const isZip = /\.zip$/i.test(archive)
     const command = isZip
-      ? `mkdir -p ${JSON.stringify(target)} && unzip -o ${JSON.stringify(archive)} -d ${JSON.stringify(target)} 2>&1 | tail -3`
-      : `mkdir -p ${JSON.stringify(target)} && tar -xzf ${JSON.stringify(archive)} -C ${JSON.stringify(target)} 2>&1 | tail -3 && echo OK`
+      ? `mkdir -p ${q(target)} && unzip -o ${q(archive)} -d ${q(target)} 2>&1 | tail -3`
+      : `mkdir -p ${q(target)} && tar -xzf ${q(archive)} -C ${q(target)} 2>&1 | tail -3 && echo OK`
     const result = await ssh(cfg, command, 300_000)
     return { host: cfg.name, action, archive, target, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
   if (action === 'rename') {
     const to = fsSafePath(path)
-    const result = await ssh(cfg, `mv ${JSON.stringify(target)} ${JSON.stringify(to)} && echo OK`, 20_000)
+    const result = await ssh(cfg, `mv ${q(target)} ${q(to)} && echo OK`, 20_000)
     return { host: cfg.name, action, path: to, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
   if (action === 'delete') {
     if (confirm !== true) throw new Error('deleting needs confirm=true')
     const targets = (Array.isArray(extra.paths) && extra.paths.length ? extra.paths : [path]).map(item => fsSafePath(item))
-    const result = await ssh(cfg, targets.map(item => `rm -rf ${JSON.stringify(item)}`).join(' && ') + ' && echo OK', 120_000)
+    const result = await ssh(cfg, targets.map(item => `rm -rf ${q(item)}`).join(' && ') + ' && echo OK', 120_000)
     return { host: cfg.name, action, paths: targets, ok: result.ok, error: result.ok ? '' : cleanStderr(result.stderr) }
   }
   throw new Error(`unknown action ${action}`)
@@ -2290,8 +2513,7 @@ async function testConnection(cfg) {
 }
 
 async function authKind(cfg) {
-  const secrets = await loadSecrets()
-  return secrets[cfg.name]?.password ? 'password' : 'key'
+  return (await hasPassword(cfg.name)) ? 'password' : 'key'
 }
 
 /** Append this machine's public key to the host's authorized_keys. */
@@ -2306,7 +2528,7 @@ async function installKey(cfg) {
   if (!pub.startsWith('ssh-')) throw new Error('public key file does not look like an SSH key')
   const command = [
     'mkdir -p ~/.ssh && chmod 700 ~/.ssh',
-    `grep -qxF ${JSON.stringify(pub)} ~/.ssh/authorized_keys 2>/dev/null || echo ${JSON.stringify(pub)} >> ~/.ssh/authorized_keys`,
+    `grep -qxF ${q(pub)} ~/.ssh/authorized_keys 2>/dev/null || echo ${q(pub)} >> ~/.ssh/authorized_keys`,
     'chmod 600 ~/.ssh/authorized_keys',
     'grep -c . ~/.ssh/authorized_keys',
   ].join(' && ')
@@ -2327,8 +2549,7 @@ function termSsh2() {
 }
 
 async function openTerminal(cfg, cols = 120, rows = 30) {
-  const secrets = await loadSecrets()
-  const secret = secrets[cfg.name]
+  const password = await readPassword(cfg.name)
   const id = `t${++termSeq}-${Date.now()}`
   const session = { id, host: cfg.name, buffer: '', seq: 0, closed: false, conn: null, stream: null, child: null, args: [] }
   const size = { cols: Math.max(40, Number(cols) || 120), rows: Math.max(10, Number(rows) || 30) }
@@ -2351,7 +2572,7 @@ async function openTerminal(cfg, cols = 120, rows = 30) {
   if (cfg.key) args.push('-i', cfg.key)
   args.push(`${cfg.user ? cfg.user + '@' : ''}${cfg.host}`)
 
-  if (!secret?.password) {
+  if (!password) {
     // Key / agent authentication: a real PTY comes from ssh -tt through pipes.
     const child = spawn('ssh', args, { env: { ...process.env, TERM: 'xterm-256color' } })
     session.child = child
@@ -2392,7 +2613,7 @@ async function openTerminal(cfg, cols = 120, rows = 30) {
       host: cfg.host,
       port: Number(cfg.port || 22),
       username: cfg.user || process.env.USER,
-      password: Buffer.from(secret.password, 'base64').toString('utf8'),
+      password,
       readyTimeout: 15_000,
       keepaliveInterval: 15_000,
     })
@@ -2445,13 +2666,11 @@ function terminalClose(id) {
 
 /** Run a remote command with a binary stdin payload (large data never goes in argv). */
 async function sshStdin(cfg, command, buffer, timeoutMs = 180_000) {
-  const secrets = await loadSecrets()
-  const secret = secrets[cfg.name]
-  if (secret?.password) {
+  const password = await readPassword(cfg.name)
+  if (password) {
     const ssh2 = loadSsh2()
     if (!ssh2) throw new Error('ssh2 is not available in this profile')
     const conn = new ssh2.Client()
-    const password = Buffer.from(secret.password, 'base64').toString('utf8')
     return await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { try { conn.end() } catch {} ; reject(new Error('command timeout')) }, timeoutMs)
       conn.on('ready', () => {
@@ -2511,7 +2730,7 @@ const CHUNK_MAX = 8 * 1024 * 1024
 /** Bytes already written to <path>.part, for resumable uploads. */
 async function uploadStatus(cfg, path) {
   const target = fsSafePath(path)
-  const result = await ssh(cfg, `stat -c%s ${JSON.stringify(target + '.part')} 2>/dev/null || echo 0`, 10_000)
+  const result = await ssh(cfg, `stat -c%s ${q(target + '.part')} 2>/dev/null || echo 0`, 10_000)
   return { host: cfg.name, path: target, bytes: Number(String(result.stdout || '0').trim()) || 0 }
 }
 
@@ -2524,10 +2743,10 @@ async function uploadChunk(cfg, path, offset, base64) {
   if (buffer.length === 0) return { host: cfg.name, ok: true, bytes: expected }
   if (buffer.length > CHUNK_MAX) throw new Error('chunk too large')
   const command = [
-    `size=$(stat -c%s ${JSON.stringify(part)} 2>/dev/null || echo 0)`,
+    `size=$(stat -c%s ${q(part)} 2>/dev/null || echo 0)`,
     `if [ "$size" -ne ${expected} ]; then echo "OFFSET_MISMATCH $size"; exit 3; fi`,
-    `cat >> ${JSON.stringify(part)}`,
-    `stat -c%s ${JSON.stringify(part)}`,
+    `cat >> ${q(part)}`,
+    `stat -c%s ${q(part)}`,
   ].join('\n')
   const result = await sshStdin(cfg, command, buffer, 180_000)
   if (result.code === 3) {
@@ -2547,10 +2766,10 @@ async function uploadFinish(cfg, path) {
   const part = `${target}.part`
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
   const command = [
-    `test -f ${JSON.stringify(part)} || { echo MISSING_PART; exit 4; }`,
-    `cp -a ${JSON.stringify(target)} ${JSON.stringify(`${target}.bak.${stamp}`)} 2>/dev/null || true`,
-    `mv -f ${JSON.stringify(part)} ${JSON.stringify(target)} && echo OK`,
-    `stat -c%s ${JSON.stringify(target)}`,
+    `test -f ${q(part)} || { echo MISSING_PART; exit 4; }`,
+    `cp -a ${q(target)} ${q(`${target}.bak.${stamp}`)} 2>/dev/null || true`,
+    `mv -f ${q(part)} ${q(target)} && echo OK`,
+    `stat -c%s ${q(target)}`,
   ].join('\n')
   const result = await ssh(cfg, command, 60_000)
   return {
@@ -2566,9 +2785,9 @@ async function downloadChunk(cfg, path, offset, length) {
   const target = fsSafePath(path)
   const start = Math.max(0, Number(offset) || 0)
   const count = Math.min(CHUNK_MAX, Math.max(1, Number(length) || CHUNK_MAX))
-  const sizeResult = await ssh(cfg, `stat -c%s ${JSON.stringify(target)} 2>/dev/null || echo 0`, 10_000)
+  const sizeResult = await ssh(cfg, `stat -c%s ${q(target)} 2>/dev/null || echo 0`, 10_000)
   const size = Number(String(sizeResult.stdout || '0').trim()) || 0
-  const result = await ssh(cfg, `dd if=${JSON.stringify(target)} bs=1 skip=${start} count=${count} 2>/dev/null | base64 -w0`, 180_000)
+  const result = await ssh(cfg, `dd if=${q(target)} bs=1 skip=${start} count=${count} 2>/dev/null | base64 -w0`, 180_000)
   if (!result.ok) throw new Error(cleanStderr(result.stderr) || 'cannot read file')
   return { host: cfg.name, path: target, size, offset: start, base64: String(result.stdout || '').replace(/\s+/g, '') }
 }
@@ -2754,7 +2973,7 @@ async function logUsage(cfg) {
     .map(match => ({ bytes: Number(match[1]), at: new Date(Number(match[2]) * 1000).toISOString(), path: match[3], source: '系统日志' }))
   for (const dir of await discoverLogDirs(cfg).catch(() => [])) {
     try {
-      const found = await ssh(cfg, `find ${JSON.stringify(dir.path)} -maxdepth 2 -type f \\( -name "*.log*" -o -name "*.out" \\) -size +200k -printf "%s %T@ %p\\n" 2>/dev/null | head -8`, 20_000)
+      const found = await ssh(cfg, `find ${q(dir.path)} -maxdepth 2 -type f \\( -name "*.log*" -o -name "*.out" \\) -size +200k -printf "%s %T@ %p\\n" 2>/dev/null | head -8`, 20_000)
       for (const line of String(found.stdout || '').split('\n')) {
         const match = line.match(/^(\d{4,}) ([\d.]+) (.+)$/)
         if (!match) continue
@@ -2812,7 +3031,7 @@ async function cleanupPreview(cfg) {
   ]
   for (const dir of await discoverLogDirs(cfg).catch(() => [])) {
     try {
-      const found = await ssh(cfg, `find ${JSON.stringify(dir.path)} -maxdepth 2 -type f \\( -name "*.log" -o -name "*.out" -o -name "*.gz" -o -name "*.old" -o -name "*.log.*" \\) -mtime +${keepDays} -printf "%s %T@ %u %p\\n" 2>/dev/null | sort -rn | head -40`, 25_000)
+      const found = await ssh(cfg, `find ${q(dir.path)} -maxdepth 2 -type f \\( -name "*.log" -o -name "*.out" -o -name "*.gz" -o -name "*.old" -o -name "*.log.*" \\) -mtime +${keepDays} -printf "%s %T@ %u %p\\n" 2>/dev/null | sort -rn | head -40`, 25_000)
       for (const line of String(found.stdout || '').split('\n')) {
         const match = line.match(/^(\d+) ([\d.]+) (\S+) (.+)$/)
         if (!match) continue
@@ -2968,8 +3187,8 @@ async function backupLogs(cfg, paths) {
   const dest = `/var/backups/dsh-ops-kit/logs-${stamp}.tar.gz`
   const command = [
     `mkdir -p /var/backups/dsh-ops-kit`,
-    `tar -czf ${JSON.stringify(dest)} ${list.map(item => JSON.stringify(item)).join(' ')} 2>/dev/null && echo OK`,
-    `stat -c%s ${JSON.stringify(dest)}`,
+    `tar -czf ${q(dest)} ${list.map(item => q(item)).join(' ')} 2>/dev/null && echo OK`,
+    `stat -c%s ${q(dest)}`,
   ].join('\\n')
   const result = await ssh(cfg, command, 300_000)
   const size = Number(String(result.stdout || '').trim().split('\\n').pop()) || 0
@@ -3191,20 +3410,20 @@ async function runMonitor(cfg, monitor) {
   const target = String(monitor.target || '').trim()
   let command
   if (type === 'http') {
-    command = `curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 8 ${JSON.stringify(target)} 2>/dev/null || echo "000 0"`
+    command = `curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 8 ${q(target)} 2>/dev/null || echo "000 0"`
   } else if (type === 'port') {
     const [host, port] = target.split(':')
     if (!host || !port) throw new Error('port monitor needs host:port')
     command = `timeout 4 bash -c '</dev/tcp/${host.replace(/[^A-Za-z0-9.-]/g, '')}/${Number(port)}' 2>/dev/null && echo OPEN || echo CLOSED`
   } else if (type === 'process') {
-    command = `pgrep -f ${JSON.stringify(target)} >/dev/null 2>&1 && echo RUNNING || echo STOPPED`
+    command = `pgrep -f ${q(target)} >/dev/null 2>&1 && echo RUNNING || echo STOPPED`
   } else if (type === 'service') {
     command = `systemctl is-active ${target.replace(/[^A-Za-z0-9@._-]/g, '')} 2>/dev/null || true`
   } else if (type === 'script') {
     const language = ['shell', 'python', 'js'].includes(monitor.language) ? monitor.language : 'shell'
     const interpreter = language === 'python' ? 'python3' : language === 'js' ? 'node' : 'bash'
     const encoded = Buffer.from(String(monitor.script || ''), 'utf8').toString('base64')
-    command = `f=$(mktemp); printf %s ${JSON.stringify(encoded)} | base64 -d > "$f"; ${interpreter} "$f"; rc=$?; rm -f "$f"; exit $rc`
+    command = `f=$(mktemp); printf %s ${q(encoded)} | base64 -d > "$f"; ${interpreter} "$f"; rc=$?; rm -f "$f"; exit $rc`
   } else {
     throw new Error(`unknown monitor type ${type}`)
   }
@@ -3389,7 +3608,12 @@ async function runMonitorPass(force = false) {
 
 /* ---------- backups, health, certificates, cron, file history, deploy ---------- */
 
-const q = (value) => JSON.stringify(String(value ?? ''))
+/**
+ * Shell quote for the remote sh: wrap in single quotes and escape embedded
+ * ones. JSON.stringify() is NOT safe here — a double-quoted string still lets
+ * the remote shell expand $(...) and backticks.
+ */
+const q = (value) => "'" + String(value ?? '').replace(/'/g, "'\\''") + "'"
 
 async function loadJsonFile(name, fallback) {
   try {
@@ -3414,6 +3638,9 @@ async function runBackup(cfg, job) {
   const started = Date.now()
   let file
   let command
+  let stdinScript = null
+  let parent = ''
+  let target
 
   if (job.type === 'mysql') {
     const database = String(job.database || '').trim()
@@ -3421,33 +3648,43 @@ async function runBackup(cfg, job) {
     const password = String(job.password || '')
     const scope = database ? `--databases ${q(database)}` : '--all-databases'
     file = `${dir}/mysql-${database || 'all'}-${stamp}.sql.gz`
-    command = [
+    target = database || 'all'
+    // The password stays out of argv on both ends: the script goes over stdin.
+    stdinScript = [
       `mkdir -p ${q(dir)}`,
-      `MYSQL_PWD=${q(password)} mysqldump -u${q(user)} ${scope} --single-transaction --quick --routines 2>/tmp/.ops-bk.err | gzip > ${q(file)}`,
-      `rc=${'$'}{PIPESTATUS[0]}`,
-      `if [ ${'"'}${'$'}rc${'"'} -ne 0 ]; then cat /tmp/.ops-bk.err; rm -f ${q(file)}; exit ${'$'}rc; fi`,
+      `MYSQL_PWD=${q(password)} mysqldump -u${q(user)} ${scope} --single-transaction --quick --routines > /tmp/.ops-bk.sql 2>/tmp/.ops-bk.err`,
+      'rc=$?',
+      'if [ "$rc" -ne 0 ]; then cat /tmp/.ops-bk.err; exit $rc; fi',
+      `gzip -c /tmp/.ops-bk.sql > ${q(file)} && rm -f /tmp/.ops-bk.sql`,
       `stat -c %s ${q(file)} 2>/dev/null || wc -c < ${q(file)}`,
     ].join('\n')
   } else {
     const raw = String(job.path || '').replace(/\/+$/, '')
     if (!raw || raw === '/') {
       file = `${dir}/rootfs-${stamp}.tar.gz`
+      target = '/'
+      parent = '/'
       command = `mkdir -p ${q(dir)} && tar --exclude=proc --exclude=sys --exclude=dev --exclude=run --exclude=tmp -czf ${q(file)} / 2>/dev/null; stat -c %s ${q(file)}`
     } else {
       const base = raw.split('/').pop()
-      const parent = raw.split('/').slice(0, -1).join('/') || '/'
+      parent = raw.split('/').slice(0, -1).join('/') || '/'
+      target = raw
       file = `${dir}/dir-${base}-${stamp}.tar.gz`
       command = `mkdir -p ${q(dir)} && tar --exclude='*.log' --exclude='logs' --exclude='*.tmp' -czf ${q(file)} -C ${q(parent)} ${q(base)} 2>/dev/null; stat -c %s ${q(file)}`
     }
   }
 
-  const result = await ssh(cfg, command, 20 * 60_000)
+  const result = stdinScript
+    ? await sshStdin(cfg, 'sh -s', Buffer.from(stdinScript, 'utf8'), 20 * 60_000)
+    : await ssh(cfg, command, 20 * 60_000)
   const size = Number(String(result.stdout || '').trim().split('\n').pop()) || 0
   const record = {
     id: `b${Date.now().toString(36)}`,
     host: cfg.name,
     type: job.type === 'mysql' ? 'mysql' : 'dir',
-    target: job.type === 'mysql' ? (job.database || 'all') : (job.path || '/'),
+    target,
+    parent,
+    user: job.type === 'mysql' ? String(job.user || 'root').trim() : '',
     file,
     size,
     keep,
@@ -3474,24 +3711,49 @@ async function runBackup(cfg, job) {
   return record
 }
 
-async function restoreBackup(cfg, id) {
+async function restoreBackup(cfg, id, options = {}) {
   const all = await loadJsonFile('backups.json', {})
   const record = (all[cfg.name] || []).find(item => item.id === id)
   if (!record) throw new Error('备份记录不存在')
   if (!record.ok) throw new Error('这条备份本身失败了，不能恢复')
-  let command
+  const backupDir = String(record.file || '').replace(/\/[^/]+$/, '')
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  let script
+  let preRestore = ''
+
   if (record.type === 'mysql') {
-    const scope = record.target === 'all' ? '' : q(record.target)
-    command = `gunzip -c ${q(record.file)} | MYSQL_PWD=${q('')} mysql ${scope ? '--database=' + scope : ''} 2>&1 | tail -5`
+    const user = String(options.user || record.user || 'root').trim()
+    const password = String(options.password || '')
+    preRestore = `${backupDir}/pre-restore-${record.target || 'all'}-${stamp}.sql.gz`
+    script = [
+      // 恢复前先给当前库拍一份快照，恢复失败还能退回去
+      `command -v mysqldump >/dev/null 2>&1 && MYSQL_PWD=${q(password)} mysqldump -u${q(user)} ${record.target && record.target !== 'all' ? '--databases ' + q(record.target) : '--all-databases'} --single-transaction --quick --routines 2>/dev/null | gzip > ${q(preRestore)} || true`,
+      `gunzip -c ${q(record.file)} | MYSQL_PWD=${q(password)} mysql -u${q(user)} 2>&1 | tail -5`,
+    ].join('\n')
   } else {
-    const parent = record.file.replace(/\/[^/]+$/, '')
-    command = `tar -tzf ${q(record.file)} >/dev/null 2>&1 || { echo '备份文件损坏'; exit 1; }; tar -xzf ${q(record.file)} -C / 2>&1 | tail -3`
+    const parent = String(record.parent || (record.target && record.target !== '/' ? String(record.target).replace(/\/[^/]+$/, '') : '/') || '/')
+    const base = String(record.target || '/').split('/').filter(Boolean).pop() || ''
+    if (base && parent !== '/') {
+      preRestore = `${backupDir}/pre-restore-${stamp}.tar.gz`
+      script = [
+        `tar -czf ${q(preRestore)} -C ${q(parent)} ${q(base)} 2>/dev/null || true`,
+        `tar -tzf ${q(record.file)} >/dev/null 2>&1 || { echo '备份文件损坏'; exit 1; }`,
+        `tar -xzf ${q(record.file)} -C ${q(parent)} 2>&1 | tail -3`,
+      ].join('\n')
+    } else {
+      script = [
+        `tar -tzf ${q(record.file)} >/dev/null 2>&1 || { echo '备份文件损坏'; exit 1; }`,
+        `tar -xzf ${q(record.file)} -C ${q(parent)} 2>&1 | tail -3`,
+      ].join('\n')
+    }
   }
-  const result = await ssh(cfg, command, 20 * 60_000)
+
+  const result = await sshStdin(cfg, 'sh -s', Buffer.from(script, 'utf8'), 20 * 60_000)
   record.restoredAt = new Date().toISOString()
   record.restoreOk = result.ok
+  if (result.ok && preRestore) record.preRestore = preRestore
   await saveJsonFile('backups.json', all)
-  return { id, ok: result.ok, output: clip(`${result.stdout || ''}${cleanStderr(result.stderr)}`, 800) }
+  return { id, ok: result.ok, preRestore: result.ok ? preRestore : '', output: clip(`${result.stdout || ''}${cleanStderr(result.stderr)}`, 800) }
 }
 
 /* ---- health score ---- */
@@ -3629,12 +3891,22 @@ async function writeCron(cfg, lines) {
   return { ok: result.ok, count: Number(String(result.stdout || '').trim()) || 0, error: result.ok ? '' : cleanStderr(result.stderr) }
 }
 
+const CRON_FIELD = /^[0-9*/,\-]+$/
+
 async function addCron(cfg, job) {
   const current = await ssh(cfg, 'crontab -l 2>/dev/null || true', 20_000)
   const lines = String(current.stdout || '').split('\n').filter(line => line.trim())
-  const schedule = [job.minute ?? '0', job.hour ?? '3', job.day ?? '*', job.month ?? '*', job.weekday ?? '*'].join(' ')
-  const line = `${schedule} ${String(job.command || '').trim()}`
-  if (!job.command) throw new Error('command is required')
+  const command = String(job.command || '').trim()
+  if (!command) throw new Error('command is required')
+  // A newline would append extra crontab lines; % is cron's own newline marker.
+  if (/[\r\n]/.test(command)) throw new Error('命令里不能有换行')
+  const field = (value, fallback) => {
+    const text = String(value ?? fallback).trim()
+    if (text !== '*' && !CRON_FIELD.test(text)) throw new Error('计划时间格式不合法：只允许数字、* / , -')
+    return text
+  }
+  const schedule = [field(job.minute, '0'), field(job.hour, '3'), field(job.day, '*'), field(job.month, '*'), field(job.weekday, '*')].join(' ')
+  const line = `${schedule} ${command}`
   return writeCron(cfg, [...lines, line])
 }
 
@@ -4743,8 +5015,9 @@ export function apply(ctx) {
       async execute(args = {}) {
         const command = String(args.command ?? '').trim()
         if (!command) throw new Error('command is required')
-        if (looksDangerous(command) && args.confirm !== true) {
-          throw new Error('command looks destructive; rerun with confirm=true')
+        const risk = classifyCommand(command)
+        if (risk.dangerous && args.confirm !== true) {
+          throw new Error(`这条命令可能造成不可逆的破坏：${risk.reasons.join('；')}。确认要执行就带 confirm=true 重来一次。`)
         }
         return batchRun(command, Array.isArray(args.hosts) ? args.hosts : undefined)
       },
@@ -4764,8 +5037,9 @@ export function apply(ctx) {
       async execute(args = {}) {
         const command = String(args.command ?? '').trim()
         if (!command) throw new Error('command is required')
-        if (looksDangerous(command) && args.confirm !== true) {
-          throw new Error('command looks destructive; rerun with confirm=true to execute it')
+        const risk = classifyCommand(command)
+        if (risk.dangerous && args.confirm !== true) {
+          throw new Error(`这条命令可能造成不可逆的破坏：${risk.reasons.join('；')}。确认要执行就带 confirm=true 重来一次。`)
         }
         const cfg = pickHost(await loadHosts(), args.host)
         const result = await ssh(cfg, command, Number(args.timeoutMs ?? 20_000))
@@ -4874,4 +5148,18 @@ export function apply(ctx) {
       if (globalThis.__opsKitScheduler?.handle === handle) globalThis.__opsKitScheduler = null
     }
   })
+}
+
+/** Internals for the test suite; not part of the plugin API. */
+export const __test = {
+  q,
+  clip,
+  pickHost,
+  safeUnit,
+  classifyCommand,
+  looksDangerous,
+  fileAllowed,
+  fsSafePath,
+  logSafePath,
+  jobSnapshot,
 }
