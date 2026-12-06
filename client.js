@@ -351,6 +351,13 @@ window.__ModuleLoader__.load({
 .ops-dot.warn{background:var(--dsw-alias-warning,#e5b650)}
 .ops-dot.bad{background:var(--dsw-alias-danger,#ff6b6b)}
 .ops-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ops-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ops-stat{background:var(--dsw-alias-bg,#15181c);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;padding:10px 12px 8px}
+.ops-stat-head{display:flex;align-items:baseline;gap:8px}
+.ops-stat-head b{font-size:20px;font-weight:600;line-height:1.1}
+.ops-stat-head span{font-size:12px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
+.ops-stat .ops-bar{margin-top:6px}
+.ops-stat-spark{margin-top:6px;line-height:0;opacity:.95}
 .ops-trends{display:flex;flex-direction:column;gap:2px;margin:8px 0 4px}
 .ops-trend{display:flex;align-items:center;gap:8px;min-height:26px}
 .ops-num{background:var(--dsw-alias-bg,#15181c);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:8px 10px}
@@ -677,7 +684,7 @@ window.__ModuleLoader__.load({
       }).map((value, index) => ({ ts: rows[index].ts, value })).map(item => item.value)
     }
 
-    function Spark({ rows, field }) {
+    function Spark({ rows, field, fluid = false }) {
       const pts = rows.map(r => r[field]).filter(v => typeof v === 'number')
       if (pts.length < 2) return h('span', { className: 'ops-dim' }, '—')
       const W = 120, H = 26, P = 2
@@ -685,7 +692,13 @@ window.__ModuleLoader__.load({
       const d = pts.map((v, i) => `${(P + i * step).toFixed(1)},${(H - P - (H - P * 2) * (v / 100)).toFixed(1)}`).join(' ')
       const last = pts[pts.length - 1]
       const color = last >= 90 ? 'var(--dsw-alias-danger,#ff6b6b)' : last >= 75 ? 'var(--dsw-alias-warning,#e5b650)' : 'var(--dsw-alias-accent,#4c8dff)'
-      return h('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'aria-hidden': true },
+      return h('svg', {
+        viewBox: `0 0 ${W} ${H}`,
+        width: fluid ? '100%' : W,
+        height: H,
+        preserveAspectRatio: fluid ? 'none' : 'xMidYMid meet',
+        'aria-hidden': true,
+      },
         h('polyline', { points: d, fill: 'none', stroke: color, strokeWidth: 1.6 }))
     }
 
@@ -2506,10 +2519,14 @@ window.__ModuleLoader__.load({
         const samples = overview[host.name] || []
         const memWarn = (state.sample?.mem ?? 0) >= 85 ? 'warn' : ''
         const diskWarn = (state.sample?.disk ?? 0) >= 90 ? 'bad' : (state.sample?.disk ?? 0) >= 75 ? 'warn' : ''
-        const metrics = h('div', { className: 'ops-nums', style: { marginBottom: '4px' } },
-          metricBox(T.cpu, state.sample?.cpu, ''),
-          metricBox(T.mem, state.sample?.mem, memWarn),
-          metricBox(T.disk, state.sample?.disk, diskWarn))
+        const statTile = (label, value, tone, field) => h('div', { key: label, className: 'ops-stat' },
+          h('div', { className: 'ops-stat-head' }, h('b', null, pct(value)), h('span', null, label)),
+          h('div', { className: 'ops-bar' }, h('i', { className: tone, style: { width: Math.min(100, Number(value) || 0) + '%' } })),
+          samples.length > 1 ? h('div', { className: 'ops-stat-spark' }, h(Spark, { rows: samples, field, fluid: true })) : null)
+        const metrics = h('div', { className: 'ops-stats' },
+          statTile(T.cpu, state.sample?.cpu, '', 'cpu'),
+          statTile(T.mem, state.sample?.mem, memWarn, 'mem'),
+          statTile(T.disk, state.sample?.disk, diskWarn, 'disk'))
         const rxRate = rates(samples, 'rx').slice(-1)[0]
         const txRate = rates(samples, 'tx').slice(-1)[0]
         const memFree = sizeOfMb(state.sample?.memAvailMb)
@@ -2520,15 +2537,6 @@ window.__ModuleLoader__.load({
           rxRate != null
             ? h('span', { className: 'ops-chip', key: 'net' }, L(`网络 ↓ ${rateText(rxRate)} ↑ ${rateText(txRate)}`, `Net ↓ ${rateText(rxRate)} ↑ ${rateText(txRate)}`))
             : null)
-        const trends = samples.length > 1
-          ? h('div', null,
-              h('div', { className: 'ops-sub', style: { margin: '8px 0 2px', fontSize: '12px' } }, L('最近 6 小时走势', 'Last 6 hours')),
-              h('div', { className: 'ops-trends' },
-                h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.cpu), h(Spark, { rows: samples, field: 'cpu' })),
-                h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.mem), h(Spark, { rows: samples, field: 'mem' })),
-                h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.disk), h(Spark, { rows: samples, field: 'disk' }))))
-          : null
-
         return h('div', { key: host.name, className: 'ops-card' },
           h('div', { className: 'ops-card-h' },
             h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
@@ -2544,18 +2552,16 @@ window.__ModuleLoader__.load({
               : null,
             metrics,
             extraChips,
-            trends,
-            h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleStorage), h('span', null, storage)),
-            webChecks.length
-              ? h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleWeb), h('span', null,
-                  webFailing.length ? `${webFailing.length} 项${T.serviceBadText}` : T.serviceOkText))
-              : null,
-            dataChecks.length
-              ? h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleData), h('span', null,
-                  dataFailing.length ? `${dataFailing.length} 项${T.serviceBadText}` : T.serviceOkText))
-              : null,
-            h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleService), h('span', null, serviceText)),
-            h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleUptime), h('span', null, uptime)),
+            h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
+              h('span', { className: 'ops-chip' }, `${T.simpleStorage} ${storage}`),
+              webChecks.length
+                ? h('span', { className: 'ops-chip' }, `${T.simpleWeb} ${webFailing.length ? `${webFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
+                : null,
+              dataChecks.length
+                ? h('span', { className: 'ops-chip' }, `${T.simpleData} ${dataFailing.length ? `${dataFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
+                : null,
+              h('span', { className: 'ops-chip' }, `${T.simpleService} ${serviceText}`),
+              h('span', { className: 'ops-chip' }, `${T.simpleUptime} ${uptime}`)),
             state.failing.length && state.machineOk
               ? h('p', { className: 'ops-sub', style: { margin: '6px 0 0', fontSize: '12.5px' } },
                   L(`服务器本身正常（CPU、内存、磁盘都没问题），只是有 ${state.failing.length} 项检查没通过。`,
