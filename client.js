@@ -351,14 +351,14 @@ window.__ModuleLoader__.load({
 .ops-dot.warn{background:var(--dsw-alias-warning,#e5b650)}
 .ops-dot.bad{background:var(--dsw-alias-danger,#ff6b6b)}
 .ops-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.ops-dash{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.ops-dash-card{background:var(--dsw-alias-bg,#15181c);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;padding:10px 12px 6px}
+.ops-dash{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;max-width:100%}
+.ops-dash-card{min-width:0;background:var(--dsw-alias-bg,#15181c);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;padding:10px 12px 6px}
 .ops-stat-head{display:flex;align-items:baseline;gap:8px}
 .ops-stat-head b{font-size:22px;font-weight:600;line-height:1.1}
 .ops-stat-head span{font-size:12px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
 .ops-dash-card .ops-bar{margin-top:6px}
-.ops-dash-chart{margin-top:6px}
-.ops-dash-chart .ops-chart{height:92px}
+.ops-dash-chart{margin-top:6px;overflow:hidden}
+.ops-dash-chart .ops-chart{height:92px;max-width:100%;display:block}
 .ops-dash-chart .ops-chart-h{display:none}
 .ops-dash-chart .ops-chart-wrap{border:0;background:transparent;padding:0}
 .ops-dash-chart .ops-empty{display:none}
@@ -387,6 +387,9 @@ window.__ModuleLoader__.load({
 .ops-err{color:var(--dsw-alias-danger,#ff6b6b);font-size:12px;margin:0}
 .ops-chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .ops-chip{font-size:11px;padding:1px 8px;border-radius:999px;border:1px solid var(--dsw-alias-border,#3a3f45);color:var(--dsw-alias-text-secondary,#9aa0a6)}
+.ops-chip.ops-ok{color:var(--dsw-alias-success,#4ac97e);border-color:rgba(74,201,126,.45);background:rgba(74,201,126,.12);font-weight:600}
+.ops-chip.ops-warn{color:var(--dsw-alias-warning,#e5b650);border-color:rgba(229,182,80,.45);background:rgba(229,182,80,.12);font-weight:600}
+.ops-chip.ops-bad{color:var(--dsw-alias-danger,#ff6b6b);border-color:rgba(255,107,107,.45);background:rgba(255,107,107,.12);font-weight:600}
 .ops-chart{width:100%;height:120px;display:block}
 .ops-chart-wrap{border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;background:var(--dsw-alias-bg,#15181c);padding:10px 12px}
 .ops-chart-h{display:flex;justify-content:space-between;font-size:12px;color:var(--dsw-alias-text-secondary,#9aa0a6);margin-bottom:4px}
@@ -735,6 +738,10 @@ window.__ModuleLoader__.load({
       if (n < 1024 * 1024 * 1024) return `${(n / 1048576).toFixed(1)} MB`
       return `${(n / 1073741824).toFixed(1)} GB`
     }
+
+    const statusChip = (tone, text) => h('span', { className: `ops-chip ops-${tone}`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' } },
+      h('i', { className: `ops-dot ${tone}` }),
+      h('span', null, text))
 
     const viewHint = (text) => h('p', { className: 'ops-sub', style: { margin: 0, fontSize: '12.5px' } }, text)
 
@@ -2564,14 +2571,14 @@ window.__ModuleLoader__.load({
             metrics,
             extraChips,
             h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
-              h('span', { className: 'ops-chip ' + (state.disk >= 95 ? 'ops-bad' : state.disk >= 85 ? 'ops-warn' : 'ops-ok') }, `${T.simpleStorage} ${storage}`),
+              statusChip(state.disk >= 95 ? 'bad' : state.disk >= 85 ? 'warn' : 'ok', `${T.simpleStorage} ${storage}`),
               webChecks.length
-                ? h('span', { className: 'ops-chip ' + (webFailing.length ? 'ops-bad' : 'ops-ok') }, `${T.simpleWeb} ${webFailing.length ? `${webFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
+                ? statusChip(webFailing.length ? 'bad' : 'ok', `${T.simpleWeb} ${webFailing.length ? `${webFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
                 : null,
               dataChecks.length
-                ? h('span', { className: 'ops-chip ' + (dataFailing.length ? 'ops-bad' : 'ops-ok') }, `${T.simpleData} ${dataFailing.length ? `${dataFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
+                ? statusChip(dataFailing.length ? 'bad' : 'ok', `${T.simpleData} ${dataFailing.length ? `${dataFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
                 : null,
-              h('span', { className: 'ops-chip ' + (otherFailing.length ? 'ops-bad' : 'ops-ok') }, `${T.simpleService} ${serviceText}`),
+              statusChip(otherFailing.length ? 'bad' : 'ok', `${T.simpleService} ${serviceText}`),
               h('span', { className: 'ops-chip' }, `${T.simpleUptime} ${uptime}`)),
             state.failing.length && state.machineOk
               ? h('p', { className: 'ops-sub', style: { margin: '6px 0 0', fontSize: '12.5px' } },
