@@ -721,6 +721,7 @@ window.__ModuleLoader__.load({
     const sizeOfMb = (mb) => {
       const n = Number(mb)
       if (!Number.isFinite(n) || n <= 0) return ''
+      if (n < 1) return `${Math.max(1, Math.round(n * 1024))} KB`
       return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`
     }
 
@@ -737,6 +738,24 @@ window.__ModuleLoader__.load({
       if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
       if (n < 1024 * 1024 * 1024) return `${(n / 1048576).toFixed(1)} MB`
       return `${(n / 1073741824).toFixed(1)} GB`
+    }
+
+    /** 清理预览的筛选：关键词、来源、早于 N 天、最小体积（MB）。 */
+    const filterCleanFiles = (files, filter = {}, now = Date.now()) => {
+      const q = String(filter.q || '').trim().toLowerCase()
+      const source = String(filter.source || '')
+      const minDays = Number(filter.age) || 0
+      const minMb = Number(filter.size) || 0
+      return (files || []).filter(file => {
+        if (q && !String(file.path || '').toLowerCase().includes(q)) return false
+        if (source && String(file.source || '') !== source) return false
+        if (minDays) {
+          const at = Date.parse(file.at || '')
+          if (Number.isFinite(at) && now - at < minDays * 86_400_000) return false
+        }
+        if (minMb && (Number(file.sizeMb) || 0) < minMb) return false
+        return true
+      })
     }
 
     const statusChip = (tone, text) => h('span', { className: `ops-chip ops-${tone}`, style: { display: 'inline-flex', alignItems: 'center', gap: '5px' } },
@@ -2925,6 +2944,7 @@ window.__ModuleLoader__.load({
       const markLoading = (key, value) => setLoadingMap(current => ({ ...current, [key]: value }))
       const [cleanBusyHost, setCleanBusyHost] = React.useState('')
       const [cleanSel, setCleanSel] = React.useState({ journal: true, paths: {} })
+      const [cleanFilter, setCleanFilter] = React.useState({ q: '', source: '', age: '', size: '' })
       const [cleanBackupFile, setCleanBackupFile] = React.useState(null)
       const [backupBusy, setBackupBusy] = React.useState(false)
       const [cleanRunBusy, setCleanRunBusy] = React.useState(false)
@@ -3740,6 +3760,7 @@ window.__ModuleLoader__.load({
           for (const file of data.files || []) paths[file.path] = true
           setCleanSel({ journal: (data.journal?.freedMb ?? 0) > 0, paths })
           setCleanBackupFile(null)
+          setCleanFilter({ q: '', source: '', age: '', size: '' })
           setCleanPreview(data)
         } catch (e) { setError(String(e.message || e)) } finally { setCleanBusyHost('') }
       }
@@ -4036,6 +4057,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ops-chips', style: { marginTop: '14px', justifyContent: 'flex-end' } },
             h('button', { className: 'ops-btn ops-btn-sm', onClick: () => setMonDialog(null) }, T.monClose)))) : null
 
+      const cleanFiles = cleanPreview ? filterCleanFiles(cleanPreview.files, cleanFilter) : []
+      const cleanFilteredMb = cleanFiles.reduce((sum, file) => sum + (Number(file.sizeMb) || 0), 0)
+      const cleanSources = [...new Set((cleanPreview?.files || []).map(file => file.source).filter(Boolean))]
       const cleanSelectedFreed = cleanPreview
         ? (cleanSel.journal ? (cleanPreview.journal?.freedMb || 0) : 0)
           + (cleanPreview.files || []).filter(file => cleanSel.paths[file.path]).reduce((sum, file) => sum + (file.sizeMb || 0), 0)
@@ -4054,13 +4078,13 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ops-modal-h' },
             h('span', { className: 'ops-modal-title' }, `${T.cleanPreviewTitle} · ${cleanPreview.host}`),
             h('button', { className: 'ops-modal-x', onClick: () => setCleanPreview(null) }, '✕')),
-          h('div', { className: 'ops-modal-row' }, h('b', null, T.cleanWillFree), h('span', { className: 'ops-ok' }, `${cleanSelectedFreed} MB`)),
+          h('div', { className: 'ops-modal-row' }, h('b', null, T.cleanWillFree), h('span', { className: 'ops-ok' }, sizeOfMb(cleanSelectedFreed) || '0 MB')),
           h('div', { className: 'ops-chips', style: { margin: '4px 0 8px' } },
             h('button', {
               className: 'ops-btn ops-btn-sm',
               onClick: () => {
                 const paths = {}
-                for (const file of cleanPreview.files || []) paths[file.path] = true
+                for (const file of cleanFiles) paths[file.path] = true
                 setCleanSel({ journal: (cleanPreview.journal?.freedMb ?? 0) > 0, paths })
               },
             }, T.cleanSelectAll),
@@ -4076,13 +4100,46 @@ window.__ModuleLoader__.load({
             : null,
           cleanPreview.files?.length
             ? h('div', { style: { marginTop: '8px' } },
-                h('div', { className: 'ops-sub', style: { marginBottom: '4px' } }, `${T.cleanFilesRow}（${cleanPreview.files.length} 个，共 ${cleanPreview.filesMb} MB）`),
+                h('div', { className: 'ops-chips', style: { margin: '2px 0 8px' } },
+                  h('input', {
+                    className: 'ops-input',
+                    style: { width: '220px' },
+                    placeholder: L('按路径搜索', 'Search path'),
+                    value: cleanFilter.q,
+                    onChange: e => setCleanFilter({ ...cleanFilter, q: e.target.value }),
+                  }),
+                  h('select', {
+                    className: 'ops-input', style: { width: '150px' }, value: cleanFilter.source,
+                    onChange: e => setCleanFilter({ ...cleanFilter, source: e.target.value }),
+                  },
+                    h('option', { value: '' }, L('全部来源', 'All sources')),
+                    ...cleanSources.map(source => h('option', { key: source, value: source }, source))),
+                  h('select', {
+                    className: 'ops-input', style: { width: '140px' }, value: cleanFilter.age,
+                    onChange: e => setCleanFilter({ ...cleanFilter, age: e.target.value }),
+                  },
+                    h('option', { value: '' }, L('全部日期', 'Any date')),
+                    h('option', { value: '30' }, L('30 天以前', 'Older than 30d')),
+                    h('option', { value: '90' }, L('90 天以前', 'Older than 90d')),
+                    h('option', { value: '180' }, L('180 天以前', 'Older than 180d'))),
+                  h('select', {
+                    className: 'ops-input', style: { width: '130px' }, value: cleanFilter.size,
+                    onChange: e => setCleanFilter({ ...cleanFilter, size: e.target.value }),
+                  },
+                    h('option', { value: '' }, L('全部大小', 'Any size')),
+                    h('option', { value: '1' }, '≥ 1 MB'),
+                    h('option', { value: '10' }, '≥ 10 MB'),
+                    h('option', { value: '100' }, '≥ 100 MB')),
+                  h('span', { className: 'ops-dim', style: { fontSize: '12px' } },
+                    L(`显示 ${cleanFiles.length} / ${(cleanPreview.files || []).length} 个，共 ${sizeOfMb(cleanFilteredMb) || '0 MB'}`,
+                      `Showing ${cleanFiles.length} / ${(cleanPreview.files || []).length}, ${sizeOfMb(cleanFilteredMb) || '0 MB'}`))),
+                h('div', { className: 'ops-sub', style: { marginBottom: '4px' } }, `${T.cleanFilesRow}（${cleanFiles.length} 个，共 ${sizeOfMb(cleanFilteredMb) || '0 MB'}）`),
                 h('div', { className: 'ops-fm-tablewrap', style: { maxHeight: '38vh' } },
                   h('table', { className: 'ops-fm-table' },
                     h('thead', null, h('tr', null,
                       h('th', { style: { width: '28px' } }), h('th', null, T.cleanColFile), h('th', null, T.cleanColSource),
                       h('th', null, T.cleanColSize), h('th', null, T.cleanColAge), h('th', null, T.cleanColOwner))),
-                    h('tbody', null, ...cleanPreview.files.map(file => h('tr', { key: file.path },
+                    h('tbody', null, ...cleanFiles.map(file => h('tr', { key: file.path },
                       h('td', null, h('input', {
                         type: 'checkbox', checked: Boolean(cleanSel.paths[file.path]),
                         onChange: () => setCleanSel(current => {
@@ -4094,7 +4151,7 @@ window.__ModuleLoader__.load({
                       })),
                       h('td', { className: 'ops-mono', style: { fontSize: '11.5px' } }, file.path),
                       h('td', null, file.source),
-                      h('td', null, `${file.sizeMb} MB`),
+                      h('td', null, sizeOfMb(file.sizeMb) || '0 MB'),
                       h('td', null, fmt(file.at)),
                       h('td', null, file.owner)))))))
             : h('p', { className: 'ops-empty' }, T.cleanNothing),
@@ -4200,6 +4257,6 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL }, PanelRoot))
     }
 
-    return { isPlugin: true, inject: ['slots'], apply, __test: { PanelRoot, Panel, isBusinessService, sizeOfMb, rateText, MonitorTab, BackupsTab, CronTab, DeployTab, FilesTab, LogsTab, AssistantTab, TerminalTab, SettingsTab, ConfigTab, AppsTab, OverviewTab, HostDetailTab, Chart } }
+    return { isPlugin: true, inject: ['slots'], apply, __test: { PanelRoot, Panel, isBusinessService, sizeOfMb, rateText, filterCleanFiles, MonitorTab, BackupsTab, CronTab, DeployTab, FilesTab, LogsTab, AssistantTab, TerminalTab, SettingsTab, ConfigTab, AppsTab, OverviewTab, HostDetailTab, Chart } }
   },
 })

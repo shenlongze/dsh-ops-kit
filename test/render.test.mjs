@@ -410,3 +410,26 @@ test('sizeOfMb / rateText 格式化', { skip: !React && 'react 未安装' }, () 
   assert.equal(result.__test.rateText(11), '11.0 KB/s')
   assert.equal(result.__test.rateText(2048), '2.0 MB/s')
 })
+
+test('清理预览支持按路径/来源/日期/大小筛选', { skip: !React && 'react 未安装' }, () => {
+  const definition = loadClient()
+  const result = definition.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unknown module ' + name
+    )
+  })
+  const now = Date.parse('2026-12-06T12:00:00Z')
+  const day = 86_400_000
+  const files = [
+    { path: '/var/log/nginx/access.log.1', source: '网站服务（nginx）', sizeMb: 12, at: new Date(now - 200 * day).toISOString() },
+    { path: '/home/app/logs/app.log.2', source: '应用日志', sizeMb: 0.4, at: new Date(now - 10 * day).toISOString() },
+    { path: '/var/log/messages-20260101', source: '系统', sizeMb: 200, at: new Date(now - 400 * day).toISOString() },
+  ]
+  const filter = result.__test.filterCleanFiles
+  assert.equal(filter(files, {}, now).length, 3)
+  assert.equal(filter(files, { q: 'nginx' }, now).length, 1)
+  assert.equal(filter(files, { source: '系统' }, now).length, 1)
+  assert.equal(filter(files, { age: '90' }, now).length, 2)
+  assert.equal(filter(files, { size: '10' }, now).length, 2)
+  assert.equal(filter(files, { age: '90', size: '100' }, now).length, 1)
+})
