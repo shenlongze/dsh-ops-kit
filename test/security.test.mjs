@@ -1,8 +1,11 @@
 import test from 'node:test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import assert from 'node:assert/strict'
 import { __test } from '../index.js'
 
-const { q, clip, pickHost, safeUnit, classifyCommand, fileAllowed, fsSafePath, logSafePath, jobSnapshot, friendlyUnit, appKey } = __test
+const { q, clip, pickHost, safeUnit, classifyCommand, fileAllowed, fsSafePath, logSafePath, jobSnapshot, friendlyUnit, appKey, loadState } = __test
 
 test('q() 用单引号包裹，内嵌单引号被转义', () => {
   assert.equal(q("a'b"), "'a'\\''b'")
@@ -117,4 +120,24 @@ test('friendlyUnit 用 Description，缺省回退到清洗后的 unit 名', () =
 test('appKey 稳定且带类型前缀', () => {
   assert.equal(appKey('service', 'nginx.service'), 'service:nginx.service')
   assert.equal(appKey('java', 'score-pocket'), 'java:score-pocket')
+})
+
+test('loadState 保留告警冷却等字段', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ops-state-'))
+  fs.mkdirSync(path.join(dir, 'ops-kit'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'ops-kit', 'state.json'), JSON.stringify({
+    hosts: { a: 1 }, lastRunAt: 123, monitorAlertAt: { m1: 456 }, monitorSuppressed: { h: 789 },
+  }))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const state = await loadState()
+    assert.equal(state.lastRunAt, 123)
+    assert.deepEqual(state.monitorAlertAt, { m1: 456 })
+    assert.deepEqual(state.monitorSuppressed, { h: 789 })
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

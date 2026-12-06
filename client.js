@@ -2548,7 +2548,7 @@ window.__ModuleLoader__.load({
             : h('div', null, ...alerts.map((alert, index) => h('div', { key: index, className: 'ops-row', style: { gridTemplateColumns: '1fr auto' } },
                 h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px', opacity: alert.acked ? 0.5 : 1 } },
                   h('i', { className: 'ops-dot ' + (alert.level === 'critical' ? 'bad' : alert.level === 'warning' ? 'warn' : '') }),
-                  h('span', null, alert.message),
+                  h('span', null, plainCheckDetail(alert.message)),
                   h('span', { className: 'ops-dim', style: { fontSize: '11px' } }, fmt(alert.at))),
                 alert.acked
                   ? h('span', { className: 'ops-chip' }, T.acked)

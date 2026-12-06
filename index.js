@@ -1514,7 +1514,9 @@ async function saveConfig(patch) {
 async function loadState() {
   try {
     const data = JSON.parse(await readFile(stateFile(), 'utf8'))
-    return { hosts: data.hosts ?? {}, lastRunAt: data.lastRunAt ?? 0 }
+    // 保留全部字段：monitorAlertAt / monitorSuppressed / monitorLastRun /
+    // lastMetricsAt 等都要能读回，否则告警冷却和抑制会失效。
+    return { ...data, hosts: data.hosts ?? {}, lastRunAt: data.lastRunAt ?? 0 }
   } catch (error) {
     softFail('loadState', error)
     return { hosts: {}, lastRunAt: 0 }
@@ -5260,6 +5262,7 @@ export function apply(ctx) {
 /** Internals for the test suite; not part of the plugin API. */
 export const __test = {
   q,
+  loadState,
   friendlyUnit,
   appKey,
   clip,

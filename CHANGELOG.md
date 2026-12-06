@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.11 — 2026-12-06
+
+- **修复重复告警**：`loadState` 只返回 `hosts/lastRunAt`，把 `monitorAlertAt`、
+  `monitorSuppressed`、`monitorLastRun`、`lastMetricsAt` 等字段丢了，导致
+  监控告警的 30 分钟冷却失效、每分钟重复提醒。现在保留完整状态。
+- 简单模式「最近提醒」里的文案也去掉「（退出码 2）」这类技术尾巴。
+- 新增测试：`loadState` 保留告警冷却字段（32 项）。
+
 ## 0.4.10 — 2026-12-06
 
 - **修复模式切换不一致**：设置页里的「简单/专业模式」按钮原来只改本地状态，
