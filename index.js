@@ -33,6 +33,14 @@ const PASSWORD_OUTPUT_LIMIT = 2 * 1024 * 1024
 /** Host context, set in apply; used for the optional AI diagnosis. */
 let hostCtx = null
 
+
+/** Best-effort loads: surface the reason instead of swallowing it silently. */
+function softFail(where, error) {
+  const message = error && error.message ? error.message : String(error || '')
+  if (!message || /ENOENT|no such file/i.test(message)) return
+  console.warn('[dsh-ops-kit]', where + ':', message)
+}
+
 function kitDir() {
   return join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'ops-kit')
 }
@@ -101,7 +109,8 @@ async function loadSecrets() {
   try {
     const data = JSON.parse(await readFile(secretsFile(), 'utf8'))
     return data && typeof data === 'object' ? data : {}
-  } catch {
+  } catch (error) {
+    softFail('loadSecrets', error)
     return {}
   }
 }
@@ -146,7 +155,8 @@ async function loadHistory() {
     const raw = await readFile(historyFile(), 'utf8')
     const data = JSON.parse(raw)
     return Array.isArray(data.entries) ? data.entries : []
-  } catch {
+  } catch (error) {
+    softFail('loadHistory', error)
     return []
   }
 }
@@ -163,7 +173,8 @@ async function loadHosts() {
     const raw = await readFile(hostsFile(), 'utf8')
     const data = JSON.parse(raw)
     return { hosts: Array.isArray(data.hosts) ? data.hosts : [], defaultHost: data.defaultHost }
-  } catch {
+  } catch (error) {
+    softFail('loadHosts', error)
     return { hosts: [], defaultHost: undefined }
   }
 }
@@ -1467,7 +1478,8 @@ async function loadConfig() {
   try {
     const data = JSON.parse(await readFile(configFile(), 'utf8'))
     return { ...DEFAULT_CONFIG, ...data }
-  } catch {
+  } catch (error) {
+    softFail('loadConfig', error)
     return { ...DEFAULT_CONFIG }
   }
 }
@@ -1483,7 +1495,8 @@ async function loadState() {
   try {
     const data = JSON.parse(await readFile(stateFile(), 'utf8'))
     return { hosts: data.hosts ?? {}, lastRunAt: data.lastRunAt ?? 0 }
-  } catch {
+  } catch (error) {
+    softFail('loadState', error)
     return { hosts: {}, lastRunAt: 0 }
   }
 }
@@ -1501,7 +1514,8 @@ async function loadAlerts() {
   try {
     const data = JSON.parse(await readFile(alertsFile(), 'utf8'))
     return Array.isArray(data.entries) ? data.entries : []
-  } catch {
+  } catch (error) {
+    softFail('loadAlerts', error)
     return []
   }
 }
@@ -1700,7 +1714,8 @@ async function loadMetrics(host, sinceMs = 0) {
       rows.push(row)
     }
     return rows.slice(-METRICS_LIMIT)
-  } catch {
+  } catch (error) {
+    softFail('loadMetrics', error)
     return []
   }
 }
@@ -3619,7 +3634,8 @@ async function loadJsonFile(name, fallback) {
   try {
     const data = JSON.parse(await readFile(join(kitDir(), name), 'utf8'))
     return data && typeof data === 'object' ? data : fallback
-  } catch {
+  } catch (error) {
+    softFail('loadJsonFile', error)
     return fallback
   }
 }
@@ -5128,12 +5144,12 @@ export function apply(ctx) {
 
   ctx.effect(() => {
     const tick = () => {
-      void runScheduledPass().catch(() => {})
-      void runMetricsPass().catch(() => {})
-      void runMonitorPass().catch(() => {})
-      void checkCertAlerts().catch(() => {})
-      void logGrowthPass().catch(() => {})
-      void logAutoCleanPass().catch(() => {})
+      void runScheduledPass().catch(error => softFail('scheduled pass', error))
+      void runMetricsPass().catch(error => softFail('metrics pass', error))
+      void runMonitorPass().catch(error => softFail('monitor pass', error))
+      void checkCertAlerts().catch(error => softFail('cert alerts', error))
+      void logGrowthPass().catch(error => softFail('log growth', error))
+      void logAutoCleanPass().catch(error => softFail('log auto clean', error))
     }
     const previous = globalThis.__opsKitScheduler
     if (previous) { clearInterval(previous.handle); clearTimeout(previous.first) }

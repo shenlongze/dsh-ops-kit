@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.3 — 2026-12-06
+
+代码结构与文案的一轮整理。
+
+- **组件拆分**：`Panel` 从 3,265 行降到 1,243 行，13 个 tab 拆成独立组件
+  （Monitor / Backups / Cron / Deploy / Files / Logs / Terminal / Assistant /
+  Settings / Config / Apps / Overview / HostDetail），AI 会话抽成 `useAiSession`。
+  后台任务用 `refreshTick` 通知各 tab 自行刷新；控制台与终端共享的状态保留在 Panel。
+- **测试**：新增 `test/render.test.mjs`，用真实 React 做 SSR，
+  覆盖首屏、英文界面、每个组件用真实 props 渲染，以及图表缺字段不产生 NaN。共 22 项。
+- **英文文案**：新增 `L(zh, en)` 兜底，静态文案、按钮、占位符、监控页动态标签
+  （负载/进程/已运行/最近采样/运行时长）已双语；后台任务与诊断类动态消息仍为中文。
+- **静默异常**：新增 `softFail()`，`loadSecrets/loadHosts/loadConfig/loadState/alerts/
+  metrics/json` 以及 6 个定时 pass 的 catch 会输出 `console.warn`，不再完全吞掉。
+- 移除死代码 `checkView`（无任何引用）。
+
 ## 0.4.2 — 2026-12-06
 
 安全、恢复正确性与交互的一轮修复（来自一次完整审计）。
