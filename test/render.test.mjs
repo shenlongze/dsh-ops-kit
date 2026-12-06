@@ -339,3 +339,36 @@ test('设置页模式按钮走 switchMode（会落盘）', () => {
   assert.doesNotMatch(seg, /setUiMode\('simple'\)/)
   assert.doesNotMatch(seg, /setUiMode\('pro'\)/)
 })
+
+test('检查失败但机器正常时，简单模式是「需要留意」而不是「出问题了」', { skip: !React && 'react 未安装' }, () => {
+  const definition = loadClient()
+  const result = definition.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unknown module ' + name
+    )
+  })
+  const hosts = [{ name: 'web-1', host: '10.0.0.1' }]
+  const monitors = {
+    'web-1': [{ id: 'm1', type: 'http', target: 'https://example.com', label: '页面结构检查', lastOk: false, last: { detail: '首页缺少工具容器（退出码 2）' } }],
+  }
+  const html = ReactDOMServer.renderToStaticMarkup(React.createElement(result.__test.Panel, {
+    initialHosts: hosts, initialUiMode: 'simple', initialSimpleMonitors: monitors,
+  }))
+  assert.match(html, /需要留意/)
+  assert.doesNotMatch(html, /出问题了/)
+  assert.match(html, /服务器本身正常/)
+  assert.doesNotMatch(html, /退出码/)
+})
+
+test('专业模式主机卡片的趋势图按行排列', { skip: !React && 'react 未安装' }, () => {
+  const definition = loadClient()
+  const result = definition.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unknown module ' + name
+    )
+  })
+  const html = ReactDOMServer.renderToStaticMarkup(React.createElement(result.__test.Panel, {
+    initialHosts: [{ name: 'web-1', host: '10.0.0.1' }], initialUiMode: 'pro',
+  }))
+  assert.match(html, /ops-trend/)
+})

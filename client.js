@@ -351,6 +351,8 @@ window.__ModuleLoader__.load({
 .ops-dot.warn{background:var(--dsw-alias-warning,#e5b650)}
 .ops-dot.bad{background:var(--dsw-alias-danger,#ff6b6b)}
 .ops-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ops-trends{display:flex;flex-direction:column;gap:2px;margin:8px 0 4px}
+.ops-trend{display:flex;align-items:center;gap:8px;min-height:26px}
 .ops-num{background:var(--dsw-alias-bg,#15181c);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:8px 10px}
 .ops-num b{display:block;font-size:16px;font-weight:600}
 .ops-num span{font-size:11px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
@@ -2398,22 +2400,27 @@ window.__ModuleLoader__.load({
         const title = host.alias || host.name
         const toneClass = st.cls === 'ok' ? 'ops-ok' : st.cls === 'warn' ? 'ops-warn' : st.cls === 'bad' ? 'ops-bad' : 'ops-dim'
 
+        const checkFailing = (simpleMonitors[host.name] || []).filter(item => item.lastOk === false)
         const head = h('div', { className: 'ops-card-h' },
           h('span', null,
             h('i', { className: 'ops-dot ' + st.cls }),
             title,
             host.alias ? h('span', { className: 'ops-dim', style: { marginLeft: '8px', fontWeight: 400 } }, host.name) : null),
-          h('span', { className: toneClass, style: { fontSize: '12px' } }, st.text))
+          h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+            checkFailing.length
+              ? h('span', { className: 'ops-warn', style: { fontSize: '12px' } }, L(`${checkFailing.length} 项检查未通过`, `${checkFailing.length} check(s) failed`))
+              : null,
+            h('span', { className: toneClass, style: { fontSize: '12px' } }, st.text)))
 
         const nums = h('div', { className: 'ops-nums' },
           metricBox(T.cpu, sample?.cpu, ''),
           metricBox(T.mem, sample?.mem, memTone),
           metricBox(T.disk, sample?.disk, diskTone))
 
-        const trends = h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
-          h('span', { className: 'ops-dim' }, T.cpu), h(Spark, { rows: list, field: 'cpu' }),
-          h('span', { className: 'ops-dim' }, T.mem), h(Spark, { rows: list, field: 'mem' }),
-          h('span', { className: 'ops-dim' }, T.disk), h(Spark, { rows: list, field: 'disk' }))
+        const trends = h('div', { className: 'ops-trends' },
+          h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.cpu), h(Spark, { rows: list, field: 'cpu' })),
+          h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.mem), h(Spark, { rows: list, field: 'mem' })),
+          h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.disk), h(Spark, { rows: list, field: 'disk' })))
 
         const conn = conns[host.name]
         const meta = h('div', { className: 'ops-dim' },
@@ -2506,6 +2513,11 @@ window.__ModuleLoader__.load({
               : null,
             h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleService), h('span', null, serviceText)),
             h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleUptime), h('span', null, uptime)),
+            state.failing.length && state.machineOk
+              ? h('p', { className: 'ops-sub', style: { margin: '6px 0 0', fontSize: '12.5px' } },
+                  L(`服务器本身正常（CPU、内存、磁盘都没问题），只是有 ${state.failing.length} 项检查没通过。`,
+                    `The server itself is fine (CPU, memory and disk are healthy); ${state.failing.length} check(s) failed.`))
+              : null,
             state.failing.length
               ? h('div', { style: { marginTop: '6px' } }, ...state.failing.slice(0, 3).map(item => {
                   const tip = suggestionFor(item)
@@ -2540,19 +2552,33 @@ window.__ModuleLoader__.load({
             checkedText ? h('div', { className: 'ops-dim', style: { fontSize: '11px', marginTop: '6px' } }, checkedText) : null))
       })
 
+      const alertGroups = []
+      for (const alert of alerts) {
+        const text = plainCheckDetail(alert.message)
+        const last = alertGroups[alertGroups.length - 1]
+        if (last && last.text === text) {
+          last.count += 1
+          last.acked = last.acked && alert.acked
+          last.items.push(alert)
+        } else {
+          alertGroups.push({ text, at: alert.at, level: alert.level, acked: alert.acked, count: 1, items: [alert] })
+        }
+      }
+
       const simpleAlerts = h('div', { className: 'ops-card' },
         h('div', { className: 'ops-card-h' }, h('span', null, T.recentAlerts)),
         h('div', { className: 'ops-card-b' },
           alerts.length === 0
             ? h('p', { className: 'ops-empty' }, T.noAlerts)
-            : h('div', null, ...alerts.map((alert, index) => h('div', { key: index, className: 'ops-row', style: { gridTemplateColumns: '1fr auto' } },
-                h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px', opacity: alert.acked ? 0.5 : 1 } },
-                  h('i', { className: 'ops-dot ' + (alert.level === 'critical' ? 'bad' : alert.level === 'warning' ? 'warn' : '') }),
-                  h('span', null, plainCheckDetail(alert.message)),
-                  h('span', { className: 'ops-dim', style: { fontSize: '11px' } }, fmt(alert.at))),
-                alert.acked
+            : h('div', null, ...alertGroups.map((group, index) => h('div', { key: index, className: 'ops-row', style: { gridTemplateColumns: '1fr auto' } },
+                h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px', opacity: group.acked ? 0.5 : 1 } },
+                  h('i', { className: 'ops-dot ' + (group.level === 'critical' ? 'bad' : group.level === 'warning' ? 'warn' : '') }),
+                  h('span', null, group.text),
+                  group.count > 1 ? h('span', { className: 'ops-chip' }, `×${group.count}`) : null,
+                  h('span', { className: 'ops-dim', style: { fontSize: '11px' } }, fmt(group.at))),
+                group.acked
                   ? h('span', { className: 'ops-chip' }, T.acked)
-                  : h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void ackAlert(alert) } }, T.alertAck))))))
+                  : h('button', { className: 'ops-btn ops-btn-sm', onClick: () => { void Promise.all(group.items.map(item => ackAlert(item))) } }, T.alertAck))))))
 
       const simpleView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         simpleNotice ? h('div', { className: 'ops-ok', style: { fontSize: '12.5px' } }, simpleNotice) : null,
@@ -2806,7 +2832,7 @@ window.__ModuleLoader__.load({
       return hostDetailView
     }
 
-    function Panel({ initialHosts = [], initialDetailHost = null, initialDetailTab = 'summary', initialUiMode = 'pro' } = {}) {
+    function Panel({ initialHosts = [], initialDetailHost = null, initialDetailTab = 'summary', initialUiMode = 'pro', initialSimpleMonitors = {} } = {}) {
       const [tab, setTab] = React.useState(0)
       const [detailHost, setDetailHost] = React.useState(initialDetailHost)
       const [detailTab, setDetailTab] = React.useState(initialDetailTab)
@@ -2853,7 +2879,7 @@ window.__ModuleLoader__.load({
       const [alerts, setAlerts] = React.useState([])
       const [audit, setAudit] = React.useState([])
       const [info, setInfo] = React.useState(null)
-      const [simpleMonitors, setSimpleMonitors] = React.useState({})
+      const [simpleMonitors, setSimpleMonitors] = React.useState(initialSimpleMonitors)
       const [simpleCtx, setSimpleCtx] = React.useState({})
       const [simpleNotice, setSimpleNotice] = React.useState('')
       const [maintenanceUntil, setMaintenanceUntil] = React.useState(null)
@@ -3127,7 +3153,7 @@ window.__ModuleLoader__.load({
       }, [tab])
 
       React.useEffect(() => {
-        if (uiMode !== 'simple' || tab !== 0) return
+        if (tab !== 0 || hosts.length === 0) return
         void (async () => {
           try {
             const [alertData, auditData, infoData] = await Promise.all([
@@ -3838,11 +3864,11 @@ window.__ModuleLoader__.load({
           const at = new Date(item.last?.at || 0).getTime()
           return at > latest ? at : latest
         }, 0)
+        const machineOk = !unreachable && disk < 95
         let level = 'ok'
-        if (unreachable) level = 'bad'
-        if (failing.length > 0 || disk >= 95) level = 'bad'
-        else if (disk >= 85) level = 'warn'
-        return { list, failing, sample, disk, level, unreachable, lastAt }
+        if (unreachable || disk >= 95) level = 'bad'
+        else if (failing.length > 0 || disk >= 85) level = 'warn'
+        return { list, failing, sample, disk, level, unreachable, machineOk, lastAt }
       }
 
       const suggestionFor = (item) => {
