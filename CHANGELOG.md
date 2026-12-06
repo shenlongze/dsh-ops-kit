@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.5 — 2026-12-06
+
+- 修复拆分后遗漏的两个 Panel 级定义：`quickCommands`（终端快捷命令）与
+  `termKey`（终端键盘处理），打开终端/任何详情子页时不再报 ReferenceError。
+- 新增集成测试：给 Panel 注入一台主机，逐个渲染 10 个详情子页
+  （summary/monitor/config/apps/logs/files/terminal/backups/cron/deploy），
+  任何子页抛错都会失败。测试 23 → 24 项。
+- `Panel` 支持测试注入初始 hosts / detailHost / detailTab（仅测试用）。
+
 ## 0.4.4 — 2026-12-06
 
 - 修复 0.4.3 拆分后的运行时错误：`subBody` 仍引用已搬走的 `hostDetailView`，

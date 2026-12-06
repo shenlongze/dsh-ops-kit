@@ -252,7 +252,7 @@ test('HostDetailTab 用真实 props 可以渲染', { skip: !React && 'react 未�
 
 test('Panel 不引用已拆出的 view，HostDetail 调用只用 Panel 作用域内的名字', () => {
   const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-  const start = source.indexOf('    function Panel() {')
+  const start = source.indexOf('    function Panel(')
   const end = source.indexOf('    function PanelRoot()')
   const panel = source.slice(start, end)
   assert.ok(!/\bhostDetailView\b/.test(panel), 'Panel 不应再引用 hostDetailView')
@@ -269,4 +269,27 @@ test('Panel 不引用已拆出的 view，HostDetail 调用只用 Panel 作用域
   for (const m of call[1].matchAll(/([A-Za-z_$][\w$]*)\s*:/g)) keys.add(m[1])
   const missing = [...keys].filter(k => k !== 'HostDetailTab' && !declared.has(k))
   assert.deepEqual(missing, [], 'HostDetail 调用引用了未声明的名字: ' + missing.join(', '))
+})
+
+test('Panel 带主机时每个详情子页都能渲染', { skip: !React && 'react 未安装' }, () => {
+  const definition = loadClient()
+  const result = definition.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unknown module ' + name
+    )
+  })
+  const hosts = [{ name: 'web-1', host: '10.0.0.1', alias: 'demo', user: 'root', port: 22, dir: '/tmp' }]
+  const tabs = ['summary', 'monitor', 'config', 'apps', 'logs', 'files', 'terminal', 'backups', 'cron', 'deploy']
+  const failures = []
+  for (const tab of tabs) {
+    try {
+      const html = ReactDOMServer.renderToStaticMarkup(React.createElement(result.__test.Panel, {
+        initialHosts: hosts, initialDetailHost: 'web-1', initialDetailTab: tab,
+      }))
+      if (!/ops-page/.test(html)) failures.push(tab + ': 没有渲染出页面')
+    } catch (error) {
+      failures.push(tab + ': ' + (error && error.message ? error.message : String(error)))
+    }
+  }
+  assert.deepEqual(failures, [], failures.join('\n'))
 })

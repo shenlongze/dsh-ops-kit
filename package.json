@@ -1,6 +1,6 @@
 {
   "name": "dsh-ops-kit",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "OPC-运维工作台 (dsh-ops-kit) — Server operations kit for DeepSeek Harness: server cards, health charts, config browser, app manager and plain-language AI diagnosis — over SSH, no agent install.",
   "license": "MIT",
   "type": "module",
