@@ -1751,7 +1751,7 @@ awk '{print "LOAD "$1" "$2" "$3}' /proc/loadavg 2>/dev/null
 awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} /^SwapTotal/{s=$2} /^SwapFree/{f=$2} END{print "MEM "t" "a" "s" "f}' /proc/meminfo 2>/dev/null
 df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5);print "DISK "$5}'
 awk -F'[: ]+' '/^ *(eth|ens|enp|eno)/{rx+=$3;tx+=$11} END{print "NET "rx" "tx}' /proc/net/dev 2>/dev/null
-awk '{r+=$3; w+=$7} END{print "IO "r" "w}' /proc/diskstats 2>/dev/null
+awk -v d="$(lsblk -dn -o NAME 2>/dev/null | tr '\\n' ' ')" 'BEGIN{n=split(d,a," ")} { if (n>0) { for(i=1;i<=n;i++) if($3==a[i]) {r+=$6; w+=$10} } else if ($3 !~ /^(loop|ram|sr|dm-|fd)/ && $3 !~ /((sd|vd|hd|xvd)[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$/) { r+=$6; w+=$10 } } END{print "IO "r*512" "w*512}' /proc/diskstats 2>/dev/null
 echo "PROCS $(ls /proc 2>/dev/null | grep -c '^[0-9][0-9]*$')"
 awk '{print "UPTIME "int($1)}' /proc/uptime 2>/dev/null
 echo "TCP $(ss -H -tan state established 2>/dev/null | wc -l)"
