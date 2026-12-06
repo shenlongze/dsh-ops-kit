@@ -374,3 +374,38 @@ test('专业模式主机卡片的趋势图按行排列', { skip: !React && 'reac
   }))
   assert.match(html, /ops-trend/)
 })
+
+test('简单模式展示剩余内存、磁盘剩余与网络速率', { skip: !React && 'react 未安装' }, () => {
+  const definition = loadClient()
+  const result = definition.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unknown module ' + name
+    )
+  })
+  const now = Date.now()
+  const samples = [
+    { ts: now - 60_000, cpu: 30, mem: 40, disk: 70, rx: 1_000, tx: 2_000, memAvailMb: 1229, diskFreeMb: 8602 },
+    { ts: now, cpu: 35, mem: 41, disk: 71, rx: 1_000 + 11 * 1024 * 60, tx: 2_000 + 70 * 1024 * 60, memAvailMb: 1200, diskFreeMb: 8500 },
+  ]
+  const html = ReactDOMServer.renderToStaticMarkup(React.createElement(result.__test.Panel, {
+    initialHosts: [{ name: 'web-1', host: '10.0.0.1' }], initialUiMode: 'simple',
+    initialOverview: { 'web-1': samples },
+  }))
+  assert.match(html, /剩余内存 1\.2 GB/)
+  assert.match(html, /磁盘剩余 8\.3 GB/)
+  assert.match(html, /网络 ↓ 11\.0 KB\/s ↑ 70\.0 KB\/s/)
+})
+
+test('sizeOfMb / rateText 格式化', { skip: !React && 'react 未安装' }, () => {
+  const definition = loadClient()
+  const result = definition.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unknown module ' + name
+    )
+  })
+  assert.equal(result.__test.sizeOfMb(512), '512 MB')
+  assert.equal(result.__test.sizeOfMb(2048), '2.0 GB')
+  assert.equal(result.__test.sizeOfMb(null), '')
+  assert.equal(result.__test.rateText(11), '11.0 KB/s')
+  assert.equal(result.__test.rateText(2048), '2.0 MB/s')
+})

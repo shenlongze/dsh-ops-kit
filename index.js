@@ -1751,7 +1751,7 @@ id1=$((i1+w1)); id2=$((i2+w2)); dt=$((t2-t1)); di=$((id2-id1))
 if [ "$dt" -gt 0 ]; then echo "CPU $((100 - di*100/dt))"; else echo "CPU 0"; fi
 awk '{print "LOAD "$1" "$2" "$3}' /proc/loadavg 2>/dev/null
 awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} /^SwapTotal/{s=$2} /^SwapFree/{f=$2} END{print "MEM "t" "a" "s" "f}' /proc/meminfo 2>/dev/null
-df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5);print "DISK "$5}'
+df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5);print "DISK "$5" "$2" "$4}'
 awk -F'[: ]+' '/^ *(eth|ens|enp|eno)/{rx+=$3;tx+=$11} END{print "NET "rx" "tx}' /proc/net/dev 2>/dev/null
 awk -v d="$(lsblk -dn -o NAME 2>/dev/null | tr '\\n' ' ')" 'BEGIN{n=split(d,a," ")} { if (n>0) { for(i=1;i<=n;i++) if($3==a[i]) {r+=$6; w+=$10} } else if ($3 !~ /^(loop|ram|sr|dm-|fd)/ && $3 !~ /((sd|vd|hd|xvd)[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+|mmcblk[0-9]+p[0-9]+)$/) { r+=$6; w+=$10 } } END{print "IO "r*512" "w*512}' /proc/diskstats 2>/dev/null
 echo "PROCS $(ls /proc 2>/dev/null | grep -c '^[0-9][0-9]*$')"
@@ -1779,6 +1779,10 @@ async function sampleMetrics(cfg) {
   const memAvail = mem[1] || 0
   const swapTotal = mem[2] || 0
   const swapFree = mem[3] || 0
+  const diskRow = read('DISK').split(/\s+/).map(Number)
+  const diskPct = Number.isFinite(diskRow[0]) ? diskRow[0] : null
+  const diskTotalMb = Number.isFinite(diskRow[1]) ? Math.round(diskRow[1] / 1024) : null
+  const diskFreeMb = Number.isFinite(diskRow[2]) ? Math.round(diskRow[2] / 1024) : null
   return {
     host: cfg.name,
     ts: Date.now(),
@@ -1789,7 +1793,11 @@ async function sampleMetrics(cfg) {
     load15: num(load[2]),
     mem: memTotal > 0 ? Math.round(((memTotal - memAvail) / memTotal) * 100) : null,
     swap: swapTotal > 0 ? Math.round(((swapTotal - swapFree) / swapTotal) * 100) : 0,
-    disk: num(read('DISK')),
+    disk: diskPct,
+    memTotalMb: memTotal > 0 ? Math.round(memTotal / 1024) : null,
+    memAvailMb: memTotal > 0 ? Math.round(memAvail / 1024) : null,
+    diskTotalMb,
+    diskFreeMb,
     rx: Number.isFinite(net[0]) ? net[0] : null,
     tx: Number.isFinite(net[1]) ? net[1] : null,
     ioRead: Number.isFinite(io[0]) ? io[0] : null,

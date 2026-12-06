@@ -698,6 +698,18 @@ window.__ModuleLoader__.load({
       return text || L('检查不通过', 'Check failed')
     }
 
+    const sizeOfMb = (mb) => {
+      const n = Number(mb)
+      if (!Number.isFinite(n) || n <= 0) return ''
+      return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`
+    }
+
+    const rateText = (kbps) => {
+      const n = Number(kbps)
+      if (!Number.isFinite(n)) return ''
+      return n >= 1024 ? `${(n / 1024).toFixed(1)} MB/s` : `${n.toFixed(1)} KB/s`
+    }
+
     const sizeText = (bytes, dir) => {
       if (dir) return '—'
       const n = Number(bytes) || 0
@@ -2428,6 +2440,8 @@ window.__ModuleLoader__.load({
           conn
             ? ' · ' + (conn.ok ? `${T.connected} ${conn.ms}ms` : `${T.disconnected}（${T.failures} ${conn.failures ?? 1}）`)
             : '',
+          sample?.memAvailMb ? ' · ' + L('剩余内存 ', 'free mem ') + sizeOfMb(sample.memAvailMb) : '',
+          sample?.diskFreeMb ? ' · ' + L('磁盘剩余 ', 'disk free ') + sizeOfMb(sample.diskFreeMb) : '',
           sample?.ts ? ' · ' + T.lastSample + ' ' + fmt(new Date(sample.ts).toISOString()) : '')
 
         const buttons = [
@@ -2496,6 +2510,16 @@ window.__ModuleLoader__.load({
           metricBox(T.cpu, state.sample?.cpu, ''),
           metricBox(T.mem, state.sample?.mem, memWarn),
           metricBox(T.disk, state.sample?.disk, diskWarn))
+        const rxRate = rates(samples, 'rx').slice(-1)[0]
+        const txRate = rates(samples, 'tx').slice(-1)[0]
+        const memFree = sizeOfMb(state.sample?.memAvailMb)
+        const diskFree = sizeOfMb(state.sample?.diskFreeMb)
+        const extraChips = h('div', { className: 'ops-chips', style: { margin: '6px 0 2px' } },
+          memFree ? h('span', { className: 'ops-chip', key: 'mem' }, L(`剩余内存 ${memFree}`, `Free memory ${memFree}`)) : null,
+          diskFree ? h('span', { className: 'ops-chip', key: 'disk' }, L(`磁盘剩余 ${diskFree}`, `Disk free ${diskFree}`)) : null,
+          rxRate != null
+            ? h('span', { className: 'ops-chip', key: 'net' }, L(`网络 ↓ ${rateText(rxRate)} ↑ ${rateText(txRate)}`, `Net ↓ ${rateText(rxRate)} ↑ ${rateText(txRate)}`))
+            : null)
         const trends = samples.length > 1
           ? h('div', null,
               h('div', { className: 'ops-sub', style: { margin: '8px 0 2px', fontSize: '12px' } }, L('最近 6 小时走势', 'Last 6 hours')),
@@ -2519,6 +2543,7 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'ops-warn', style: { fontSize: '13px', marginBottom: '6px' } }, T.unreachable)
               : null,
             metrics,
+            extraChips,
             trends,
             h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleStorage), h('span', null, storage)),
             webChecks.length
@@ -2850,13 +2875,13 @@ window.__ModuleLoader__.load({
       return hostDetailView
     }
 
-    function Panel({ initialHosts = [], initialDetailHost = null, initialDetailTab = 'summary', initialUiMode = 'pro', initialSimpleMonitors = {} } = {}) {
+    function Panel({ initialHosts = [], initialDetailHost = null, initialDetailTab = 'summary', initialUiMode = 'pro', initialSimpleMonitors = {}, initialOverview = {} } = {}) {
       const [tab, setTab] = React.useState(0)
       const [detailHost, setDetailHost] = React.useState(initialDetailHost)
       const [detailTab, setDetailTab] = React.useState(initialDetailTab)
       const [hosts, setHosts] = React.useState(initialHosts)
       const [config, setConfig] = React.useState({ enabled: true, intervalMinutes: 10, diskWarnPercent: 90, metricsMinutes: 5 })
-      const [overview, setOverview] = React.useState({})
+      const [overview, setOverview] = React.useState(initialOverview)
       const [cHost, setCHost] = React.useState('')
       const [inv, setInv] = React.useState(null)
       const [busy, setBusy] = React.useState('')
@@ -4151,6 +4176,6 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL }, PanelRoot))
     }
 
-    return { isPlugin: true, inject: ['slots'], apply, __test: { PanelRoot, Panel, isBusinessService, MonitorTab, BackupsTab, CronTab, DeployTab, FilesTab, LogsTab, AssistantTab, TerminalTab, SettingsTab, ConfigTab, AppsTab, OverviewTab, HostDetailTab, Chart } }
+    return { isPlugin: true, inject: ['slots'], apply, __test: { PanelRoot, Panel, isBusinessService, sizeOfMb, rateText, MonitorTab, BackupsTab, CronTab, DeployTab, FilesTab, LogsTab, AssistantTab, TerminalTab, SettingsTab, ConfigTab, AppsTab, OverviewTab, HostDetailTab, Chart } }
   },
 })
