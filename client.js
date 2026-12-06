@@ -687,6 +687,15 @@ window.__ModuleLoader__.load({
         h('polyline', { points: d, fill: 'none', stroke: color, strokeWidth: 1.6 }))
     }
 
+    /** 简单模式里把「（退出码 2）」这类技术尾巴去掉。 */
+    const plainCheckDetail = (detail) => {
+      const text = String(detail || '')
+        .replace(/[（(]\s*退出码\s*\d+\s*[）)]/g, '')
+        .replace(/[（(]\s*exit(?:\s+code)?\s*\d+\s*[）)]/gi, '')
+        .trim()
+      return text || L('检查不通过', 'Check failed')
+    }
+
     const sizeText = (bytes, dir) => {
       if (dir) return '—'
       const n = Number(bytes) || 0
@@ -2078,15 +2087,15 @@ window.__ModuleLoader__.load({
     }
 
     /** 设置：主机、通道、模型、巡检配置；状态仍由 Panel 持有，视图独立。 */
-    function SettingsTab({ adding, aiModels, audit, busy, chBusy, channelForm, channels, config, editName, form, health, hosts, info, loadingMap, notice, tab, uiMode, addHost, installKeyOn, removeChannelUi, removeHost, saveChannel, saveConfig, startEdit, testChannelUi, testHost, setAdding, setAiModels, setChannelForm, setConfig, setEditName, setForm, quickText, setQuickText, setUiMode }) {
+    function SettingsTab({ adding, aiModels, audit, busy, chBusy, channelForm, channels, config, editName, form, health, hosts, info, loadingMap, notice, tab, uiMode, addHost, installKeyOn, removeChannelUi, removeHost, saveChannel, saveConfig, startEdit, testChannelUi, testHost, setAdding, setAiModels, setChannelForm, setConfig, setEditName, setForm, quickText, setQuickText, switchMode }) {
       const settingsView = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.uiMode),
             h('button', { className: 'ops-btn ops-btn-primary ops-btn-sm', onClick: () => { void saveConfig() } }, T.save)),
           h('div', { className: 'ops-card-b' },
             h('div', { className: 'ops-chips' },
-              h('button', { className: `ops-tab${uiMode === 'simple' ? ' on' : ''}`, onClick: () => setUiMode('simple') }, T.modeSimple),
-              h('button', { className: `ops-tab${uiMode === 'pro' ? ' on' : ''}`, onClick: () => setUiMode('pro') }, T.modePro)),
+              h('button', { className: `ops-tab${uiMode === 'simple' ? ' on' : ''}`, onClick: () => { void switchMode('simple') } }, T.modeSimple),
+              h('button', { className: `ops-tab${uiMode === 'pro' ? ' on' : ''}`, onClick: () => { void switchMode('pro') } }, T.modePro)),
             h('p', { className: 'ops-sub', style: { margin: 0 } }, T.modeHint))),
         h('div', { className: 'ops-card' },
           h('div', { className: 'ops-card-h' }, h('span', null, T.patrol), notice ? h('span', { className: 'ops-ok' }, notice) : null),
@@ -2501,7 +2510,7 @@ window.__ModuleLoader__.load({
               ? h('div', { style: { marginTop: '6px' } }, ...state.failing.slice(0, 3).map(item => {
                   const tip = suggestionFor(item)
                   return h('div', { key: item.id, style: { fontSize: '12.5px', color: '#ff8a8a', lineHeight: 1.9 } },
-                    `· ${item.label || item.target}：${item.last?.detail || L('异常', 'error')}`,
+                    `· ${item.label || item.target}：${plainCheckDetail(item.last?.detail)}`,
                     h('div', { style: { color: 'var(--dsw-alias-text-secondary,#9aa0a6)', paddingLeft: '10px' } },
                       `${T.suggestion}：${tip.text}`,
                       tip.action === 'restart'
@@ -2797,7 +2806,7 @@ window.__ModuleLoader__.load({
       return hostDetailView
     }
 
-    function Panel({ initialHosts = [], initialDetailHost = null, initialDetailTab = 'summary' } = {}) {
+    function Panel({ initialHosts = [], initialDetailHost = null, initialDetailTab = 'summary', initialUiMode = 'pro' } = {}) {
       const [tab, setTab] = React.useState(0)
       const [detailHost, setDetailHost] = React.useState(initialDetailHost)
       const [detailTab, setDetailTab] = React.useState(initialDetailTab)
@@ -2840,7 +2849,7 @@ window.__ModuleLoader__.load({
       const [monDialog, setMonDialog] = React.useState(null)
       const [templates, setTemplates] = React.useState([])
       const [services, setServices] = React.useState([])
-      const [uiMode, setUiMode] = React.useState('pro')
+      const [uiMode, setUiMode] = React.useState(initialUiMode)
       const [alerts, setAlerts] = React.useState([])
       const [audit, setAudit] = React.useState([])
       const [info, setInfo] = React.useState(null)
@@ -3845,9 +3854,15 @@ window.__ModuleLoader__.load({
       }
 
       const switchMode = async (next) => {
+        const previous = uiMode
         setUiMode(next)
         if (next === 'simple') { setDetailHost(null); setTab(0) }
-        try { await api('config', { method: 'POST', body: JSON.stringify({ uiMode: next }) }, 15_000) } catch (e) { setError(String(e.message || e)) }
+        try {
+          await api('config', { method: 'POST', body: JSON.stringify({ uiMode: next }) }, 15_000)
+        } catch (e) {
+          setUiMode(previous)
+          setError(String(e.message || e))
+        }
       }
 
       const quickCommands = (Array.isArray(config.quickCommands) && config.quickCommands.length > 0)
@@ -3860,7 +3875,7 @@ window.__ModuleLoader__.load({
 
       const topTabs = [[0, T.tabs[0]], [1, T.tabs[8]], [2, T.tabs[9]]]
 
-      const body = detailHost ? subBody : [h(OverviewTab, { ackAlert, alerts, askAi, backupBusy, busy, cleanBusyHost, cleanRunBusy, cleanupHost, config, confirmDialog, conns, copyDiagnostics, copyReport, countOf, diag, diagnosticsText, doAction, error, hosts, info, loadBase, metricBox, monitors, openCleanPreview, openHost, overview, recheckHost, recheckOne, restartWebFor, sectionList, setAdding, setAlerts, setCHost, setChatNotice, setDetailHost, setDiag, setError, setHostCtx, setNotice, setSimpleCtx, setSimpleMonitors, setSimpleNotice, setTab, setUiMode, simpleCtx, simpleHostState, simpleMonitors, simpleNotice, statusOf, suggestionFor, switchMode, timeoutFor, uiMode }), h(AssistantTab, { picker: hostPicker(hosts, cHost, setCHost), askLog, askQuestion, setAskQuestion, askBusy, askHost, chatNotice, copyText, runNeedsConfirm, copyDiagnostics }), h(SettingsTab, { adding, aiModels, audit, busy, chBusy, channelForm, channels, config, editName, form, health, hosts, info, loadingMap, notice, tab, uiMode, addHost, installKeyOn, removeChannelUi, removeHost, saveChannel, saveConfig, startEdit, testChannelUi, testHost, setAdding, setAiModels, setChannelForm, setConfig, setEditName, setForm, quickText, setQuickText, setUiMode })][tab]
+      const body = detailHost ? subBody : [h(OverviewTab, { ackAlert, alerts, askAi, backupBusy, busy, cleanBusyHost, cleanRunBusy, cleanupHost, config, confirmDialog, conns, copyDiagnostics, copyReport, countOf, diag, diagnosticsText, doAction, error, hosts, info, loadBase, metricBox, monitors, openCleanPreview, openHost, overview, recheckHost, recheckOne, restartWebFor, sectionList, setAdding, setAlerts, setCHost, setChatNotice, setDetailHost, setDiag, setError, setHostCtx, setNotice, setSimpleCtx, setSimpleMonitors, setSimpleNotice, setTab, setUiMode, simpleCtx, simpleHostState, simpleMonitors, simpleNotice, statusOf, suggestionFor, switchMode, timeoutFor, uiMode }), h(AssistantTab, { picker: hostPicker(hosts, cHost, setCHost), askLog, askQuestion, setAskQuestion, askBusy, askHost, chatNotice, copyText, runNeedsConfirm, copyDiagnostics }), h(SettingsTab, { adding, aiModels, audit, busy, chBusy, channelForm, channels, config, editName, form, health, hosts, info, loadingMap, notice, tab, uiMode, addHost, installKeyOn, removeChannelUi, removeHost, saveChannel, saveConfig, startEdit, testChannelUi, testHost, setAdding, setAiModels, setChannelForm, setConfig, setEditName, setForm, quickText, setQuickText, switchMode })][tab]
 
       const header = h('div', { className: 'ops-top' },
         h('div', null,

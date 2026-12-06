@@ -309,3 +309,33 @@ test('建议监控只认业务服务', { skip: !React && 'react 未安装' }, ()
     assert.equal(isBusiness(name), false, name + ' 不应算业务服务')
   }
 })
+
+test('简单/专业模式切换按钮与页面一致', { skip: !React && 'react 未安装' }, () => {
+  const definition = loadClient()
+  const result = definition.factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unknown module ' + name
+    )
+  })
+  const hosts = [{ name: 'web-1', host: '10.0.0.1', alias: 'demo' }]
+  const simple = ReactDOMServer.renderToStaticMarkup(React.createElement(result.__test.Panel, {
+    initialHosts: hosts, initialUiMode: 'simple',
+  }))
+  assert.match(simple, /切到专业模式|Switch to Pro/)
+  assert.match(simple, /这里只看状态/)
+  const pro = ReactDOMServer.renderToStaticMarkup(React.createElement(result.__test.Panel, {
+    initialHosts: hosts, initialUiMode: 'pro',
+  }))
+  assert.match(pro, /切到简单模式|Switch to Simple/)
+})
+
+test('设置页模式按钮走 switchMode（会落盘）', () => {
+  const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const start = source.indexOf('    function SettingsTab({')
+  const end = source.indexOf('    function OverviewTab(')
+  const seg = source.slice(start, end)
+  assert.match(seg, /switchMode\('simple'\)/)
+  assert.match(seg, /switchMode\('pro'\)/)
+  assert.doesNotMatch(seg, /setUiMode\('simple'\)/)
+  assert.doesNotMatch(seg, /setUiMode\('pro'\)/)
+})
