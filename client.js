@@ -2489,6 +2489,22 @@ window.__ModuleLoader__.load({
             })()}`
           : ''
 
+        const samples = overview[host.name] || []
+        const memWarn = (state.sample?.mem ?? 0) >= 85 ? 'warn' : ''
+        const diskWarn = (state.sample?.disk ?? 0) >= 90 ? 'bad' : (state.sample?.disk ?? 0) >= 75 ? 'warn' : ''
+        const metrics = h('div', { className: 'ops-nums', style: { marginBottom: '4px' } },
+          metricBox(T.cpu, state.sample?.cpu, ''),
+          metricBox(T.mem, state.sample?.mem, memWarn),
+          metricBox(T.disk, state.sample?.disk, diskWarn))
+        const trends = samples.length > 1
+          ? h('div', null,
+              h('div', { className: 'ops-sub', style: { margin: '8px 0 2px', fontSize: '12px' } }, L('最近 6 小时走势', 'Last 6 hours')),
+              h('div', { className: 'ops-trends' },
+                h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.cpu), h(Spark, { rows: samples, field: 'cpu' })),
+                h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.mem), h(Spark, { rows: samples, field: 'mem' })),
+                h('div', { className: 'ops-trend' }, h('span', { className: 'ops-dim' }, T.disk), h(Spark, { rows: samples, field: 'disk' }))))
+          : null
+
         return h('div', { key: host.name, className: 'ops-card' },
           h('div', { className: 'ops-card-h' },
             h('span', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
@@ -2502,6 +2518,8 @@ window.__ModuleLoader__.load({
             state.unreachable
               ? h('div', { className: 'ops-warn', style: { fontSize: '13px', marginBottom: '6px' } }, T.unreachable)
               : null,
+            metrics,
+            trends,
             h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleStorage), h('span', null, storage)),
             webChecks.length
               ? h('div', { className: 'ops-modal-row' }, h('b', null, T.simpleWeb), h('span', null,
