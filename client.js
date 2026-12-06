@@ -351,13 +351,17 @@ window.__ModuleLoader__.load({
 .ops-dot.warn{background:var(--dsw-alias-warning,#e5b650)}
 .ops-dot.bad{background:var(--dsw-alias-danger,#ff6b6b)}
 .ops-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.ops-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.ops-stat{background:var(--dsw-alias-bg,#15181c);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;padding:10px 12px 8px}
+.ops-dash{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ops-dash-card{background:var(--dsw-alias-bg,#15181c);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:10px;padding:10px 12px 6px}
 .ops-stat-head{display:flex;align-items:baseline;gap:8px}
-.ops-stat-head b{font-size:20px;font-weight:600;line-height:1.1}
+.ops-stat-head b{font-size:22px;font-weight:600;line-height:1.1}
 .ops-stat-head span{font-size:12px;color:var(--dsw-alias-text-secondary,#9aa0a6)}
-.ops-stat .ops-bar{margin-top:6px}
-.ops-stat-spark{margin-top:6px;line-height:0;opacity:.95}
+.ops-dash-card .ops-bar{margin-top:6px}
+.ops-dash-chart{margin-top:6px}
+.ops-dash-chart .ops-chart{height:92px}
+.ops-dash-chart .ops-chart-h{display:none}
+.ops-dash-chart .ops-chart-wrap{border:0;background:transparent;padding:0}
+.ops-dash-chart .ops-empty{display:none}
 .ops-trends{display:flex;flex-direction:column;gap:2px;margin:8px 0 4px}
 .ops-trend{display:flex;align-items:center;gap:8px;min-height:26px}
 .ops-num{background:var(--dsw-alias-bg,#15181c);border:1px solid var(--dsw-alias-border,#3a3f45);border-radius:8px;padding:8px 10px}
@@ -2519,14 +2523,21 @@ window.__ModuleLoader__.load({
         const samples = overview[host.name] || []
         const memWarn = (state.sample?.mem ?? 0) >= 85 ? 'warn' : ''
         const diskWarn = (state.sample?.disk ?? 0) >= 90 ? 'bad' : (state.sample?.disk ?? 0) >= 75 ? 'warn' : ''
-        const statTile = (label, value, tone, field) => h('div', { key: label, className: 'ops-stat' },
+        const dashCard = (label, value, tone, field, thresholds) => h('div', { key: field, className: 'ops-dash-card' },
           h('div', { className: 'ops-stat-head' }, h('b', null, pct(value)), h('span', null, label)),
           h('div', { className: 'ops-bar' }, h('i', { className: tone, style: { width: Math.min(100, Number(value) || 0) + '%' } })),
-          samples.length > 1 ? h('div', { className: 'ops-stat-spark' }, h(Spark, { rows: samples, field, fluid: true })) : null)
-        const metrics = h('div', { className: 'ops-stats' },
-          statTile(T.cpu, state.sample?.cpu, '', 'cpu'),
-          statTile(T.mem, state.sample?.mem, memWarn, 'mem'),
-          statTile(T.disk, state.sample?.disk, diskWarn, 'disk'))
+          h('div', { className: 'ops-dash-chart' },
+            h(Chart, {
+              rows: samples,
+              title: label,
+              max: 100,
+              thresholds,
+              series: [{ field, label, color: 'var(--dsw-alias-accent,#4c8dff)' }],
+            })))
+        const metrics = h('div', { className: 'ops-dash' },
+          dashCard(T.cpu, state.sample?.cpu, '', 'cpu', [{ value: 80 }, { value: 90, color: 'var(--dsw-alias-danger,#ff6b6b)' }]),
+          dashCard(T.mem, state.sample?.mem, memWarn, 'mem', [{ value: 80 }, { value: 90, color: 'var(--dsw-alias-danger,#ff6b6b)' }]),
+          dashCard(T.disk, state.sample?.disk, diskWarn, 'disk', [{ value: 75 }, { value: 90, color: 'var(--dsw-alias-danger,#ff6b6b)' }]))
         const rxRate = rates(samples, 'rx').slice(-1)[0]
         const txRate = rates(samples, 'tx').slice(-1)[0]
         const memFree = sizeOfMb(state.sample?.memAvailMb)
@@ -2553,14 +2564,14 @@ window.__ModuleLoader__.load({
             metrics,
             extraChips,
             h('div', { className: 'ops-chips', style: { marginTop: '10px' } },
-              h('span', { className: 'ops-chip' }, `${T.simpleStorage} ${storage}`),
+              h('span', { className: 'ops-chip ' + (state.disk >= 95 ? 'ops-bad' : state.disk >= 85 ? 'ops-warn' : 'ops-ok') }, `${T.simpleStorage} ${storage}`),
               webChecks.length
-                ? h('span', { className: 'ops-chip' }, `${T.simpleWeb} ${webFailing.length ? `${webFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
+                ? h('span', { className: 'ops-chip ' + (webFailing.length ? 'ops-bad' : 'ops-ok') }, `${T.simpleWeb} ${webFailing.length ? `${webFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
                 : null,
               dataChecks.length
-                ? h('span', { className: 'ops-chip' }, `${T.simpleData} ${dataFailing.length ? `${dataFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
+                ? h('span', { className: 'ops-chip ' + (dataFailing.length ? 'ops-bad' : 'ops-ok') }, `${T.simpleData} ${dataFailing.length ? `${dataFailing.length} 项${T.serviceBadText}` : T.serviceOkText}`)
                 : null,
-              h('span', { className: 'ops-chip' }, `${T.simpleService} ${serviceText}`),
+              h('span', { className: 'ops-chip ' + (otherFailing.length ? 'ops-bad' : 'ops-ok') }, `${T.simpleService} ${serviceText}`),
               h('span', { className: 'ops-chip' }, `${T.simpleUptime} ${uptime}`)),
             state.failing.length && state.machineOk
               ? h('p', { className: 'ops-sub', style: { margin: '6px 0 0', fontSize: '12.5px' } },

@@ -356,7 +356,7 @@ test('检查失败但机器正常时，简单模式是「需要留意」而不�
   }))
   assert.match(html, /需要留意/)
   assert.doesNotMatch(html, /出问题了/)
-  assert.match(html, /class="ops-stats"/)
+  assert.match(html, /class="ops-dash"/)
   assert.match(html, /CPU/)
   assert.match(html, /服务器本身正常/)
   assert.doesNotMatch(html, /退出码/)
